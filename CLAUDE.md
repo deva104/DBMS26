@@ -1,5 +1,26 @@
 # CLAUDE.md - Project brief (follow this throughout)
 
+=== UI REDESIGN (2026-11-27, third round) ===
+- Still plain HTML / one style.css / vanilla JS, light colours, system font, no icons, images,
+  animations or gradients. Max width 1000 px, works at 390 px (tables scroll sideways).
+- Nav names: Issue / Return, Dashboard, Members, Books, Reports. Every page: title + one-line
+  purpose, white section boxes, labels ABOVE inputs, hints under tricky fields, buttons
+  primary (blue) / secondary (grey) / danger (red outline), plain-English badges (never show
+  member_ready etc.), dates dd-mm-yyyy, money "Rs 52", clear empty states.
+- scan.html = "Issue / Return": mode buttons Issue a book / Return a book (localStorage
+  scan_mode). Issue = step 1 card (Tap card or typed UID -> member summary with OK or
+  "Cannot borrow: reason"), step 2 Book ID enabled only after OK, 60 s countdown, "Next member".
+  Return = Book ID only. "Check a book" = GET /api/copies/code (read only). Demo help in <details>.
+- Backend: POST /api/scan optional mode 'issue' | 'return' | 'auto' (default auto = old rules).
+  issue + copy out -> rejected "This book is already issued to <name>. Use Return.";
+  return + copy on shelf -> rejected "This book is not issued. ..."; issue + no card in 60 s ->
+  rejected "... Scan the member card first."; lost copy -> rejected in issue/return mode.
+  Card replies also carry member.prn, member.status and reason. /api/scans/recent LEFT JOINs
+  member name / book title. Tests: test:scan 50 checks, test:crud 102 checks.
+- Members / Books: search box at top, results table (View / Edit), detail box on View (Delete
+  only there), add/edit form hidden until "+ Add" or Edit, 2-column grid, errors under fields.
+- Screenshots of every page in docs/screenshots/ (desktop; Issue/Return + Dashboard also phone).
+
 === CHANGES (2026-11-27, second round) ===
 - Student PRN = 4-digit admission year + '01070' + roll 001-199 (e.g. 202401070086):
   CHECK chk_members_prn (students only; faculty keep FAC-xx-nnn), same check in the API

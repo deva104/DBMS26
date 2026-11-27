@@ -1,15 +1,26 @@
-// books.js - search books (or one copy by Book ID), copies of a book, add / edit books, categories.
+// books.js - search books (or one copy by Book ID), view a book with its copies,
+// add / edit books and copies, categories.
 const bookForm = document.getElementById('bookForm');
 const copyForm = document.getElementById('copyForm');
+const formCard = document.getElementById('formCard');
+const detail = document.getElementById('detail');
 const listMsg = document.getElementById('listMsg');
 const searchInput = document.getElementById('search');
 let books = [];
 let copies = [];
-let currentBook = null; // book whose copies are shown
+let currentBook = null; // book shown in the detail box
 
-// Contact links for a copy that is out (row from /api/copies).
+// A server error message -> the form field it is about (shown under that field).
+const BOOK_RULES = [[/isbn/i, 'isbn'], [/title/i, 'title'], [/author/i, 'author'], [/year/i, 'pub_year'], [/categor/i, 'category_id'], [/publisher/i, 'publisher']];
+const COPY_RULES = [[/Book ID|book_code/i, 'book_code'], [/shelf/i, 'shelf_location'], [/issue|status/i, 'status']];
+
+// Call / WhatsApp / Email links for a copy that is out (row from /api/copies).
 function borrowerLinks(c) {
   return contactLinks({ name: c.borrower, phone: c.phone, email: c.email, title: c.title, code: c.book_code, due: c.due_date, daysLate: c.days_late });
+}
+// "Overdue" instead of "Issued" when the copy is out and late
+function copyStatus(c) {
+  return statusBadge(c.days_late > 0 ? 'overdue' : c.status);
 }
 
 // ---------- search (its own box; never uses the add / edit form) ----------
@@ -19,18 +30,22 @@ async function search(q = '') {
 
 async function loadBooks(q) {
   books = await api('/api/books?q=' + encodeURIComponent(q));
-  const n = books.length + (books.length === 1 ? ' title' : ' titles');
-  document.getElementById('searchInfo').textContent = q ? `${n} found for "${q}"` : n;
+  document.getElementById('listTitle').textContent = q ? `${books.length} found for "${q}"` : `All books (${books.length})`;
   document.getElementById('books').innerHTML = makeTable(
     books,
     [
-      ['book_id', 'ID'], ['isbn', 'ISBN'], ['title', 'Title'], ['author', 'Author'], ['category', 'Category'],
-      ['pub_year', 'Year'], ['copies', 'Copies'], ['available', 'Available'],
+      [(b) => twoLines(b.title), 'Title'],
+      ['author', 'Author'],
+      ['category', 'Category'],
+      [(b) => {
+        const text = `${b.available} of ${b.copies} available`;
+        return Number(b.available) === 0 ? `<span class="late">${text}</span>` : text;
+      }, 'Copies'],
     ],
     (b) =>
-      `<button onclick="showCopies(${b.book_id})">Copies</button> ` +
-      `<button onclick="editBook(${b.book_id})">Edit</button> ` +
-      `<button onclick="deleteBook(${b.book_id})">Delete</button>`
+      `<button class="btn-small" onclick="viewBook(${b.book_id})">View</button> ` +
+      `<button class="btn-small" onclick="editBook(${b.book_id})">Edit</button>`,
+    q ? `No book matches "${q}".` : 'No books yet.'
   );
 }
 
@@ -38,54 +53,120 @@ async function loadBooks(q) {
 async function showCopyMatch(q) {
   const box = document.getElementById('copyMatch');
   if (!/^[0-9]{4}$/.test(q)) {
-    box.innerHTML = '';
+    box.hidden = true;
     return;
   }
+  box.hidden = false;
   try {
     const c = await api('/api/copies/code/' + q);
     let html =
-      `<div class="box"><b>Book ID ${esc(c.book_code)}</b>: "${esc(c.title)}" by ${esc(c.author)}<br>` +
-      `Shelf ${esc(c.shelf_location || '?')}, status <b>${esc(c.status)}</b>`;
-    if (c.status === 'issued' && c.borrower) {
+      `<div class="card-head"><h2>Copy ${esc(c.book_code)}</h2>` +
+      `<button class="btn-small" onclick="viewBook(${c.book_id})">View book</button></div>` +
+      '<dl class="facts">' +
+      `<dt>Title</dt><dd>${esc(c.title)}</dd>` +
+      `<dt>Author</dt><dd>${esc(c.author)}</dd>` +
+      `<dt>Shelf</dt><dd>${esc(c.shelf_location || '-')}</dd>` +
+      `<dt>Status</dt><dd>${copyStatus(c)}</dd>`;
+    if (c.borrower) {
       html +=
-        `<br>With <b>${esc(c.borrower)}</b> (PRN ${esc(c.prn)}), due ${indianDate(c.due_date)}` +
-        (c.days_late > 0 ? ` - <span class="late">${c.days_late} days late, fine so far Rs ${c.days_late * 2}</span>` : '') +
-        `<br>${borrowerLinks(c)}`;
+        `<dt>With</dt><dd>${esc(c.borrower)} (PRN ${esc(c.prn)})</dd>` +
+        `<dt>Due date</dt><dd>${indianDate(c.due_date)}</dd>` +
+        `<dt>Days late</dt><dd>` +
+        (c.days_late > 0 ? `<span class="late">${c.days_late} days, fine so far ${rs(c.days_late * 2)}</span>` : 'Not late') +
+        '</dd></dl>' + borrowerLinks(c);
+    } else {
+      html += '</dl>';
     }
-    box.innerHTML = html + '</div>';
+    box.innerHTML = html;
   } catch (err) {
-    box.innerHTML = `<p class="small">${esc(err.message)}</p>`; // "No book with ID 1234"
+    box.innerHTML = `<h2>Copy ${esc(q)}</h2><p class="empty">${esc(err.message)}.</p>`; // "No book with ID 1234"
   }
 }
 
 wireSearch(document.getElementById('searchForm'), searchInput, search);
-document.getElementById('showAll').addEventListener('click', () => {
-  searchInput.value = '';
-  search('');
-});
 
-// ---------- copies of one book ----------
-async function showCopies(bookId) {
-  currentBook = books.find((b) => b.book_id === bookId);
-  copies = await api('/api/copies?book_id=' + bookId);
-  document.getElementById('copiesSection').style.display = '';
-  document.getElementById('copiesTitle').textContent = 'Copies of "' + currentBook.title + '"';
+// ---------- one book with its copies ----------
+async function viewBook(bookId) {
+  const [book, list] = await Promise.all([api('/api/books/' + bookId), api('/api/copies?book_id=' + bookId)]);
+  currentBook = book;
+  copies = list;
+  const available = copies.filter((c) => c.status === 'available').length;
+  document.getElementById('detailTitle').textContent = book.title;
+  document.getElementById('detailMsg').textContent = '';
+  document.getElementById('detailFacts').innerHTML =
+    `<dt>Author</dt><dd>${esc(book.author)}</dd>` +
+    `<dt>ISBN</dt><dd>${esc(book.isbn)}</dd>` +
+    `<dt>Publisher</dt><dd>${esc(book.publisher || '-')}${book.pub_year ? ', ' + book.pub_year : ''}</dd>` +
+    `<dt>Category</dt><dd>${esc(book.category)}</dd>` +
+    `<dt>Copies</dt><dd>${available} of ${copies.length} available</dd>`;
   document.getElementById('copies').innerHTML = makeTable(
     copies,
     [
-      ['book_code', 'Book ID'], ['shelf_location', 'Shelf'], ['status', 'Status'],
-      ['borrower', 'Borrower'], ['prn', 'PRN'], ['due_date', 'Due'], ['days_late', 'Days late'],
+      [(c) => `<b>${esc(c.book_code)}</b>`, 'Book ID'],
+      [(c) => esc(c.shelf_location || '-'), 'Shelf'],
+      [copyStatus, 'Status'],
+      [(c) => (c.borrower ? twoLines(c.borrower, 'Due ' + indianDate(c.due_date)) + borrowerLinks(c) : '-'), 'Borrower'],
     ],
     (c) =>
-      `<button onclick="editCopy(${c.copy_id})">Edit</button> <button onclick="deleteCopy(${c.copy_id})">Delete</button> ` +
-      borrowerLinks(c)
+      `<button class="btn-small" onclick="editCopy(${c.copy_id})">Edit</button> ` +
+      `<button class="btn-small btn-danger" onclick="deleteCopy(${c.copy_id})">Delete</button>`,
+    'No copies yet. Press "+ Add copy".'
   );
-  await clearCopyForm();
-  document.getElementById('copiesSection').scrollIntoView();
+  copyForm.hidden = true;
+  formCard.hidden = true;
+  detail.hidden = false;
+  detail.scrollIntoView();
+}
+
+document.getElementById('detailClose').addEventListener('click', () => {
+  detail.hidden = true;
+  currentBook = null;
+});
+document.getElementById('detailEdit').addEventListener('click', () => openBookForm(currentBook));
+document.getElementById('detailDelete').addEventListener('click', async () => {
+  if (!confirm(`Delete the book "${currentBook.title}"? This cannot be undone.`)) return;
+  try {
+    await api('/api/books/' + currentBook.book_id, { method: 'DELETE' });
+    detail.hidden = true;
+    say(listMsg, 'Book deleted.');
+    await Promise.all([loadBooks(searchInput.value.trim()), loadCategories()]);
+  } catch (err) {
+    say(document.getElementById('detailMsg'), err.message, true); // "This book still has copies..."
+  }
+});
+
+// ---------- add / edit a copy ----------
+async function openCopyForm(copy) {
+  copyForm.reset();
+  clearErrors(copyForm);
+  copyForm.elements.copy_id.value = '';
+  if (copy) {
+    fillForm(copyForm, copy);
+  } else {
+    try {
+      const r = await api('/api/copies/next-code'); // next free 4-digit Book ID
+      copyForm.elements.book_code.value = r.next_code;
+    } catch (err) {
+      // leave it empty; the librarian can type one
+    }
+  }
+  document.getElementById('copyFormTitle').textContent = copy ? 'Edit copy ' + copy.book_code : 'Add copy';
+  copyForm.hidden = false;
+  copyForm.scrollIntoView();
+  copyForm.elements.shelf_location.focus();
+}
+document.getElementById('addCopyBtn').addEventListener('click', () => openCopyForm(null));
+document.getElementById('copyCancel').addEventListener('click', () => {
+  copyForm.hidden = true;
+});
+
+function editCopy(id) {
+  openCopyForm(copies.find((c) => c.copy_id === id));
 }
 
 copyForm.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!checkForm(copyForm)) return;
   const data = formData(copyForm);
   const id = data.copy_id;
   delete data.copy_id;
@@ -93,137 +174,119 @@ copyForm.addEventListener('submit', async (e) => {
   try {
     if (id) await api('/api/copies/' + id, { method: 'PUT', body: data });
     else await api('/api/copies', { method: 'POST', body: data });
-    await showCopies(currentBook.book_id);
-    await loadBooks(searchInput.value.trim());
-    say(document.getElementById('copyMsg'), (id ? 'Copy updated' : 'Copy added') + ' (Book ID ' + data.book_code + ').');
+    await Promise.all([viewBook(currentBook.book_id), loadBooks(searchInput.value.trim())]);
+    say(document.getElementById('detailMsg'), (id ? 'Saved copy ' : 'Added copy ') + data.book_code + '.');
   } catch (err) {
-    say(document.getElementById('copyMsg'), err.message, true);
+    showFormError(copyForm, err.message, COPY_RULES);
   }
 });
 
-// Empty "Add copy" form, with the next free Book ID already filled in.
-async function clearCopyForm() {
-  copyForm.reset();
-  copyForm.elements.copy_id.value = '';
-  document.getElementById('copyFormTitle').textContent = 'Add copy';
-  document.getElementById('copyMsg').textContent = '';
-  try {
-    const r = await api('/api/copies/next-code');
-    copyForm.elements.book_code.value = r.next_code;
-  } catch (err) {
-    // leave it empty; the librarian can type one
-  }
-}
-document.getElementById('copyClear').addEventListener('click', clearCopyForm);
-
-function editCopy(id) {
-  const copy = copies.find((c) => c.copy_id === id);
-  fillForm(copyForm, copy);
-  document.getElementById('copyFormTitle').textContent = 'Edit copy with Book ID ' + copy.book_code;
-  copyForm.scrollIntoView();
-}
-
 async function deleteCopy(id) {
-  if (!confirm('Delete copy #' + id + '?')) return;
+  const copy = copies.find((c) => c.copy_id === id);
+  if (!confirm('Delete copy ' + copy.book_code + '? This cannot be undone.')) return;
   try {
     await api('/api/copies/' + id, { method: 'DELETE' });
-    await showCopies(currentBook.book_id);
-    await loadBooks(searchInput.value.trim());
-    say(document.getElementById('copyMsg'), 'Copy deleted.');
+    await Promise.all([viewBook(currentBook.book_id), loadBooks(searchInput.value.trim())]);
+    say(document.getElementById('detailMsg'), 'Copy ' + copy.book_code + ' deleted.');
   } catch (err) {
-    say(document.getElementById('copyMsg'), err.message, true); // e.g. "has loan history"
+    say(document.getElementById('detailMsg'), err.message, true); // "has loan history... Mark it as lost instead."
   }
 }
 
-// ---------- add / edit book ----------
+// ---------- add / edit a book (hidden until "+ Add book" or "Edit") ----------
+function openBookForm(book) {
+  bookForm.reset();
+  clearErrors(bookForm);
+  if (book) fillForm(bookForm, book);
+  else bookForm.elements.book_id.value = '';
+  document.getElementById('formTitle').textContent = book ? 'Edit book: ' + book.title : 'Add book';
+  detail.hidden = true;
+  formCard.hidden = false;
+  formCard.scrollIntoView();
+  bookForm.elements.title.focus();
+}
+document.getElementById('addBtn').addEventListener('click', () => openBookForm(null));
+document.getElementById('cancelBtn').addEventListener('click', () => {
+  formCard.hidden = true;
+});
+
+function editBook(id) {
+  openBookForm(books.find((b) => b.book_id === id));
+}
+
 bookForm.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!checkForm(bookForm)) return;
   const data = formData(bookForm);
   const id = data.book_id;
   delete data.book_id;
   try {
     if (id) await api('/api/books/' + id, { method: 'PUT', body: data });
     else await api('/api/books', { method: 'POST', body: data });
-    say(document.getElementById('bookMsg'), id ? 'Book updated.' : 'Book added.');
-    clearBookForm();
+    formCard.hidden = true;
+    say(listMsg, (id ? 'Saved changes to "' : 'Added "') + data.title + '".');
     await Promise.all([loadBooks(searchInput.value.trim()), loadCategories()]);
+    listMsg.scrollIntoView();
   } catch (err) {
-    say(document.getElementById('bookMsg'), err.message, true);
+    showFormError(bookForm, err.message, BOOK_RULES);
   }
 });
 
-function clearBookForm() {
-  bookForm.reset();
-  bookForm.elements.book_id.value = '';
-  document.getElementById('bookFormTitle').textContent = 'New book';
-}
-document.getElementById('bookClear').addEventListener('click', clearBookForm);
-
-function editBook(id) {
-  fillForm(bookForm, books.find((b) => b.book_id === id));
-  document.getElementById('bookFormTitle').textContent = 'Editing book #' + id;
-  bookForm.scrollIntoView();
-}
-
-async function deleteBook(id) {
-  if (!confirm('Delete book #' + id + '?')) return;
-  try {
-    await api('/api/books/' + id, { method: 'DELETE' });
-    say(listMsg, 'Book deleted.');
-    await Promise.all([loadBooks(searchInput.value.trim()), loadCategories()]);
-  } catch (err) {
-    say(listMsg, err.message, true); // e.g. "still has copies"
-  }
-}
-
 // ---------- categories ----------
 // Delete is only offered for categories with 0 books (FK RESTRICT would block it anyway).
+const catForm = document.getElementById('catForm');
+const catMsg = catForm.querySelector('.form-msg');
+
 async function loadCategories() {
   const cats = await api('/api/categories');
-  document.getElementById('catSelect').innerHTML = cats
+  document.getElementById('b_cat').innerHTML = cats
     .map((c) => `<option value="${c.category_id}">${esc(c.name)}</option>`)
     .join('');
   document.getElementById('cats').innerHTML = makeTable(
     cats,
-    [['category_id', 'ID'], ['name', 'Name'], ['books', 'Books']],
+    [['name', 'Name'], [(c) => String(c.books), 'Books']],
     (c) =>
-      `<button onclick="renameCategory(${c.category_id})">Rename</button>` +
-      (c.books === 0 ? ` <button onclick="deleteCategory(${c.category_id})">Delete</button>` : '')
+      `<button class="btn-small" onclick="renameCategory(${c.category_id})">Rename</button>` +
+      (c.books === 0 ? ` <button class="btn-small btn-danger" onclick="deleteCategory(${c.category_id})">Delete</button>` : ''),
+    'No categories yet.'
   );
 }
 
-document.getElementById('catForm').addEventListener('submit', async (e) => {
+catForm.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const msg = document.getElementById('catMsg');
+  if (!checkForm(catForm)) return;
   try {
-    await api('/api/categories', { method: 'POST', body: formData(e.target) });
-    e.target.reset();
-    say(msg, 'Category added.');
+    const name = formData(catForm).name;
+    await api('/api/categories', { method: 'POST', body: { name: name } });
+    catForm.reset();
     await loadCategories();
+    say(catMsg, 'Category "' + name + '" added.');
   } catch (err) {
-    say(msg, err.message, true);
+    setFieldError(catForm.elements.name, err.message); // e.g. "already exists"
   }
 });
 
 async function renameCategory(id) {
-  const name = prompt('New name for category #' + id);
-  if (!name) return;
+  const current = document.querySelector(`#b_cat option[value="${id}"]`).textContent;
+  const name = prompt('New name for the category "' + current + '"', current);
+  if (!name || name.trim() === current) return;
   try {
-    await api('/api/categories/' + id, { method: 'PUT', body: { name: name } });
+    await api('/api/categories/' + id, { method: 'PUT', body: { name: name.trim() } });
     await Promise.all([loadCategories(), loadBooks(searchInput.value.trim())]);
+    say(catMsg, 'Category renamed.');
   } catch (err) {
-    say(document.getElementById('catMsg'), err.message, true);
+    say(catMsg, err.message, true);
   }
 }
 
 async function deleteCategory(id) {
-  if (!confirm('Delete category #' + id + '?')) return;
+  if (!confirm('Delete this category?')) return;
   try {
     await api('/api/categories/' + id, { method: 'DELETE' });
-    say(document.getElementById('catMsg'), 'Category deleted.');
     await loadCategories();
+    say(catMsg, 'Category deleted.');
   } catch (err) {
-    say(document.getElementById('catMsg'), err.message, true); // "still has books"
+    say(catMsg, err.message, true); // "still has books"
   }
 }
 

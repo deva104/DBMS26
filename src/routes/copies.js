@@ -101,8 +101,8 @@ router.put('/:id', async (req, res) => {
   const status = body.status || current;
   if (!['available', 'issued', 'lost'].includes(status)) throw httpError(400, 'status must be available, issued or lost');
   // issue / return only through the scan desk, so issues and copy status never disagree
-  if (current === 'issued' && status !== 'issued') throw httpError(409, 'This copy is issued. Return it at the scan desk first.');
-  if (current !== 'issued' && status === 'issued') throw httpError(409, 'Use the scan desk to issue a copy.');
+  if (current === 'issued' && status !== 'issued') throw httpError(409, 'This copy is issued. Return it on the Issue / Return page first.');
+  if (current !== 'issued' && status === 'issued') throw httpError(409, 'Copies are issued on the Issue / Return page, not here.');
 
   await pool.execute(
     'UPDATE book_copies SET book_id = ?, book_code = ?, shelf_location = ?, status = ? WHERE copy_id = ?',

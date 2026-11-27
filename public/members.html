@@ -7,61 +7,100 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="nav">
-  <b>Library RFID</b>
-  <a href="scan.html">Scan</a>
+<nav class="nav"><div class="nav-in">
+  <span class="brand">Library RFID</span>
+  <a href="scan.html">Issue / Return</a>
   <a href="dashboard.html">Dashboard</a>
   <a href="members.html" class="here">Members</a>
   <a href="books.html">Books</a>
   <a href="reports.html">Reports</a>
-</div>
+</div></nav>
 
 <main>
-  <h2>Members</h2>
+  <h1>Members</h1>
+  <p class="lead">Find a member, see the books they hold and their fines, or add a new member.</p>
 
-  <!-- SEARCH: one value only, separate from the add / edit form below -->
-  <form id="searchForm" class="box search">
-    <b>Search members</b><br>
-    <input id="search" type="search" placeholder="name, PRN, email, phone, dept or card UID" autocomplete="off">
-    <button type="submit">Search</button>
-    <button type="button" id="showAll">Show all</button>
-    <span id="searchInfo" class="small"></span>
-  </form>
+  <!-- SEARCH: its own box, one value, never uses the add / edit form -->
+  <section class="card">
+    <form id="searchForm" class="field" novalidate>
+      <label for="search">Search members</label>
+      <div class="row">
+        <input id="search" type="search" placeholder="e.g. Riya or 202401070050" autocomplete="off">
+        <button type="submit" class="btn-primary">Search</button>
+      </div>
+      <span class="hint">Matches name, PRN, email, phone, department or card UID. Results update while you type.</span>
+    </form>
+  </section>
 
-  <p id="listMsg"></p>
-  <div id="list"></div>
+  <section class="card">
+    <div class="card-head">
+      <h2 id="listTitle">All members</h2>
+      <button type="button" id="addBtn" class="btn-primary">+ Add member</button>
+    </div>
+    <p id="listMsg" class="form-msg"></p>
+    <div id="list"><p class="empty">Loading...</p></div>
+  </section>
 
-  <div id="detail"></div>
+  <!-- one member: details, books held now, fines (opened by "View") -->
+  <section class="card" id="detail" hidden></section>
 
-  <h3>Add / edit member</h3>
-  <form id="memberForm" class="box">
-    <b id="formTitle">New member</b><br>
-    <input type="hidden" name="member_id">
-    <label>Type
-      <select name="member_type" id="typeSelect"><option>student</option><option>faculty</option></select>
-    </label>
-    <label>PRN <input name="prn" id="prnInput" size="14" required></label>
-    <label>Name <input name="name" size="20" required></label>
-    <label>Email <input name="email" type="email" size="26" required></label>
-    <label>Phone <input name="phone" size="10" inputmode="numeric" placeholder="10 digits"></label>
-    <label>Dept
-      <select name="department">
-        <option>CS</option><option>IT</option><option>ENTC</option><option>Mech</option><option>Civil</option>
-      </select>
-    </label>
-    <label>Card UID <input name="rfid_uid" size="20" placeholder="04:AA:00:01"></label>
-    <label>Max books <input name="max_books" size="3" placeholder="auto"></label>
-    <label>Status
-      <select name="status"><option>active</option><option>blocked</option></select>
-    </label>
-    <br>
-    <button type="submit">Save member</button>
-    <button type="button" id="clearBtn">Clear form</button>
-    <span id="formMsg"></span>
-  </form>
-
-  <h3>Unpaid fines</h3>
-  <div id="fines"></div>
+  <!-- add / edit form, hidden until "+ Add member" or "Edit" -->
+  <section class="card" id="formCard" hidden>
+    <h2 id="formTitle">Add member</h2>
+    <form id="memberForm" novalidate>
+      <input type="hidden" name="member_id">
+      <div class="grid2">
+        <div class="field">
+          <label for="f_name">Name</label>
+          <input id="f_name" name="name" maxlength="100" required>
+        </div>
+        <div class="field">
+          <label for="f_type">Type</label>
+          <select id="f_type" name="member_type"><option value="student">Student</option><option value="faculty">Faculty</option></select>
+        </div>
+        <div class="field">
+          <label for="f_prn">PRN</label>
+          <input id="f_prn" name="prn" maxlength="20" required>
+          <span class="hint" id="prnHint"></span>
+        </div>
+        <div class="field">
+          <label for="f_dept">Department</label>
+          <select id="f_dept" name="department">
+            <option>CS</option><option>IT</option><option>ENTC</option><option>Mech</option><option>Civil</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="f_email">Email</label>
+          <input id="f_email" name="email" type="email" maxlength="100" required>
+        </div>
+        <div class="field">
+          <label for="f_phone">Phone</label>
+          <input id="f_phone" name="phone" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}"
+                 title="10-digit mobile number starting with 6, 7, 8 or 9">
+          <span class="hint">10-digit mobile number, without +91. Used for the Call and WhatsApp buttons.</span>
+        </div>
+        <div class="field">
+          <label for="f_uid">Card UID</label>
+          <input id="f_uid" name="rfid_uid" placeholder="04:AA:00:01" autocapitalize="characters">
+          <span class="hint">The NFC card's UID. Leave empty if the member has no card yet.</span>
+        </div>
+        <div class="field">
+          <label for="f_max">Max books</label>
+          <input id="f_max" name="max_books" inputmode="numeric" placeholder="3">
+          <span class="hint">Leave empty: 3 for students, 5 for faculty.</span>
+        </div>
+        <div class="field">
+          <label for="f_status">Status</label>
+          <select id="f_status" name="status"><option value="active">Active</option><option value="blocked">Blocked (cannot borrow)</option></select>
+        </div>
+      </div>
+      <p class="form-msg"></p>
+      <div class="buttons">
+        <button type="submit" class="btn-primary">Save member</button>
+        <button type="button" id="cancelBtn">Cancel</button>
+      </div>
+    </form>
+  </section>
 </main>
 
 <script src="js/common.js"></script>

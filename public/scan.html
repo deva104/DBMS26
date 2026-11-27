@@ -3,63 +3,111 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Scan desk - Library RFID</title>
+  <title>Issue / Return - Library RFID</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="nav">
-  <b>Library RFID</b>
-  <a href="scan.html" class="here">Scan</a>
+<nav class="nav"><div class="nav-in">
+  <span class="brand">Library RFID</span>
+  <a href="scan.html" class="here">Issue / Return</a>
   <a href="dashboard.html">Dashboard</a>
   <a href="members.html">Members</a>
   <a href="books.html">Books</a>
   <a href="reports.html">Reports</a>
-</div>
+</div></nav>
 
-<main>
-  <h2>Scan desk</h2>
-  <p class="small">
-    To issue: tap the member card (step 1), then enter the 4-digit Book ID from inside
-    the cover within 60 seconds (step 2). To return: just enter the Book ID.
-    A Book ID entered without a card shows the book's details.
-  </p>
+<main class="scan">
+  <h1>Issue / Return</h1>
+  <p class="lead">Lend a book to a member, or take a book back. Choose one:</p>
 
-  <div class="box">
-    <b>Step 1 - Tap member card</b><br>
-    <p>
-      <button id="nfcBtn" type="button">Start NFC scan</button>
-      <span id="nfcStatus" class="small"></span>
-    </p>
-    <form id="cardForm">
-      or type card UID:
-      <input id="uidInput" list="uidList" placeholder="04:AA:00:01" autocomplete="off" size="20">
-      <button type="submit">Submit</button>
-      <datalist id="uidList"></datalist>
-    </form>
+  <div class="modes">
+    <button type="button" id="modeIssue">Issue a book</button>
+    <button type="button" id="modeReturn">Return a book</button>
   </div>
 
-  <div class="box">
-    <b>Step 2 - Enter 4-digit Book ID</b>
-    <span id="windowMsg" class="ok"></span><br>
-    <form id="bookForm">
-      Book ID:
-      <input id="codeInput" list="codeList" inputmode="numeric" maxlength="4" pattern="[0-9]{4}"
-             title="exactly 4 digits, e.g. 1001" placeholder="1001" size="6" autocomplete="off" required>
-      <button type="submit">Submit</button>
-      <datalist id="codeList"></datalist>
-    </form>
+  <!-- ===== ISSUE: step 1 member card, step 2 Book ID ===== -->
+  <div id="issuePanel">
+    <section class="card step" id="step1">
+      <h2><span class="no">1</span>Scan member card</h2>
+      <div id="cardArea">
+        <button type="button" id="nfcBtn" class="btn-primary btn-big wide">Tap card</button>
+        <span id="nfcStatus" class="hint">Press the button, then hold the member card to the back of the phone.</span>
+
+        <form id="cardForm" class="or field" novalidate>
+          <label for="uidInput">Type card UID instead</label>
+          <div class="row">
+            <input id="uidInput" list="uidList" placeholder="04:AA:00:01" autocomplete="off" autocapitalize="characters">
+            <button type="submit">Use this card</button>
+          </div>
+          <span class="hint">Hex pairs like 04:AA:00:01. Test cards are listed under "Demo help" at the bottom.</span>
+          <datalist id="uidList"></datalist>
+        </form>
+      </div>
+      <div id="memberBox"></div>
+    </section>
+
+    <section class="card step off" id="step2">
+      <h2><span class="no">2</span>Enter Book ID</h2>
+      <form id="issueForm" class="field" novalidate>
+        <label for="issueCode">Book ID</label>
+        <div class="row">
+          <input id="issueCode" class="code-input" inputmode="numeric" maxlength="4" placeholder="1022" autocomplete="off" disabled>
+          <button type="submit" id="issueBtn" class="btn-primary btn-big" disabled>Issue book</button>
+        </div>
+        <span class="hint">4 digits, written inside the front cover of the book.</span>
+        <p id="countdown" class="countdown small">Scan a member card first.</p>
+      </form>
+    </section>
   </div>
 
-  <div id="result" class="msg grey">Waiting for a card or a Book ID...</div>
+  <!-- ===== RETURN: only the Book ID ===== -->
+  <div id="returnPanel" hidden>
+    <section class="card step">
+      <h2>Enter Book ID</h2>
+      <form id="returnForm" class="field" novalidate>
+        <label for="returnCode">Book ID</label>
+        <div class="row">
+          <input id="returnCode" class="code-input" inputmode="numeric" maxlength="4" placeholder="1022" autocomplete="off">
+          <button type="submit" class="btn-primary btn-big">Return book</button>
+        </div>
+        <span class="hint">4 digits, written inside the front cover. No card needed. A late fine is added automatically.</span>
+      </form>
+    </section>
+  </div>
 
-  <h3>Last 5 scans</h3>
-  <div id="history"><p class="small">Loading...</p></div>
+  <!-- result of the last issue / return -->
+  <div id="result" class="result" hidden></div>
+  <p id="nextRow" class="next" hidden><button type="button" id="nextBtn" class="btn-big wide">Next member</button></p>
 
-  <p class="small">
-    This device id: <span id="deviceId"></span><br>
-    Real cards: Riya Naik and Sahil Bhide. Other members can be typed: 04:AA:00:01 to 04:AA:00:16
-    (09 is blocked, 08 and 11 have unpaid fines). Book IDs: 1001 to 1025.
-  </p>
+  <section class="card">
+    <h2>Check a book</h2>
+    <form id="checkForm" class="field" novalidate>
+      <label for="checkCode">Book ID</label>
+      <div class="row">
+        <input id="checkCode" class="code-input" inputmode="numeric" maxlength="4" placeholder="1015" autocomplete="off">
+        <button type="submit">Check</button>
+      </div>
+      <span class="hint">Only shows the book, its shelf and who has it. Nothing is issued or returned.</span>
+    </form>
+    <div id="checkResult"></div>
+  </section>
+
+  <section class="card">
+    <h2>Recent scans on this device</h2>
+    <div id="history"><p class="empty">Loading...</p></div>
+  </section>
+
+  <details class="card">
+    <summary>Demo help</summary>
+    <ul class="small">
+      <li>Real NFC cards: <b>Riya Naik</b> (card 1) and <b>Sahil Bhide</b> (card 2).</li>
+      <li>Card UIDs you can type: <b>04:AA:00:01</b> to <b>04:AA:00:16</b>.
+        04:AA:00:09 is blocked; 04:AA:00:08 and 04:AA:00:11 have unpaid fines.</li>
+      <li>Book IDs: <b>1001</b> to <b>1025</b>. 1015 is overdue, 1019 is lost.</li>
+      <li>Tap card needs Chrome on an Android phone (Web NFC, HTTPS). On a computer, type the UID.</li>
+      <li>This device id: <b id="deviceId"></b> (a card tap and a Book ID only match on the same device).</li>
+    </ul>
+  </details>
 </main>
 
 <script src="js/common.js"></script>

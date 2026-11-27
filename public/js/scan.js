@@ -1,147 +1,351 @@
-// scan.js - scan desk page.
-// Step 1: a member card UID comes from Web NFC (or is typed)  -> POST /api/scan {uid, device_id}
-// Step 2: the librarian types the 4-digit Book ID              -> POST /api/scan {book_code, device_id}
+// scan.js - the Issue / Return page.
+// ISSUE : step 1 member card (Web NFC tap or typed UID) -> POST /api/scan {uid, device_id}
+//         step 2 Book ID within 60 s                      -> POST /api/scan {book_code, device_id, mode: 'issue'}
+// RETURN: Book ID only                                    -> POST /api/scan {book_code, device_id, mode: 'return'}
+// CHECK : GET /api/copies/code/:code (read only - nothing is logged or changed)
+// The 60-second rule is checked by the SERVER from scan_logs; the countdown here only shows it.
 
-// A random id for this phone / PC, remembered in localStorage. The server uses it
-// to match "card tap" and "Book ID" made on the SAME device within 60 seconds.
-let deviceId = localStorage.getItem('device_id');
+const $ = (id) => document.getElementById(id);
+const WINDOW_SECONDS = 60;
+
+// localStorage can be blocked (private mode) - then we simply do not remember.
+function remember(key, value) {
+  try {
+    if (value === undefined) return localStorage.getItem(key);
+    localStorage.setItem(key, value);
+  } catch (err) {
+    return null;
+  }
+}
+
+// A random id for this phone / PC. The server only issues a book to a card
+// that was tapped on the SAME device in the last 60 seconds.
+let deviceId = remember('device_id');
 if (!deviceId) {
   deviceId = 'dev-' + Math.random().toString(16).slice(2, 10);
-  localStorage.setItem('device_id', deviceId);
+  remember('device_id', deviceId);
 }
-document.getElementById('deviceId').textContent = deviceId;
+$('deviceId').textContent = deviceId;
 
-const resultBox = document.getElementById('result');
-const windowMsg = document.getElementById('windowMsg');
-const codeInput = document.getElementById('codeInput');
-const uidInput = document.getElementById('uidInput');
-const COLOURS = { member_ready: 'green', issue: 'green', return: 'green', info: 'grey', rejected: 'red', unregistered: 'red' };
-let windowTimer = null;
+let mode = remember('scan_mode') === 'return' ? 'return' : 'issue';
+let member = null; // member whose card was accepted; step 2 is open for them
+let deadline = 0; // time (ms) when the 60 s window ends
+let timer = null;
 
-// The ONE function every scan goes through - NFC card taps, typed card UIDs and Book IDs.
-// body is {uid: ...} for a card or {book_code: ...} for a Book ID
+// Every scan goes through here. body = {uid} for a card or {book_code, mode} for a Book ID.
 async function sendScan(body) {
-  const shown = body.uid || body.book_code;
-  resultBox.className = 'msg grey';
-  resultBox.textContent = 'Checking ' + shown + ' ...';
+  body.device_id = deviceId;
   try {
-    body.device_id = deviceId;
-    const r = await api('/api/scan', { method: 'POST', body: body });
-    resultBox.className = 'msg ' + (COLOURS[r.action] || 'grey');
-    resultBox.innerHTML = '<b>' + esc(r.action.replace('_', ' ').toUpperCase()) + '</b><br>' + esc(r.message);
-    afterResult(r);
-  } catch (err) {
-    resultBox.className = 'msg red';
-    resultBox.textContent = 'Error: ' + err.message;
+    return await api('/api/scan', { method: 'POST', body: body });
+  } finally {
+    loadRecent(); // the list below comes from scan_logs, so refresh it after every scan
   }
-  await loadRecent(); // refresh "Last 5 scans" from the database after every scan
 }
 
-// "Last 5 scans" of THIS device, read from scan_logs (GET /api/scans/recent).
-// Because it comes from the database it survives a page reload.
+// ---------- mode: Issue a book / Return a book ----------
+function setMode(newMode, focus) {
+  mode = newMode;
+  remember('scan_mode', newMode);
+  $('modeIssue').classList.toggle('on', mode === 'issue');
+  $('modeReturn').classList.toggle('on', mode === 'return');
+  $('modeIssue').setAttribute('aria-pressed', mode === 'issue');
+  $('modeReturn').setAttribute('aria-pressed', mode === 'return');
+  $('issuePanel').hidden = mode !== 'issue';
+  $('returnPanel').hidden = mode !== 'return';
+  $('result').hidden = true;
+  resetIssue();
+  if (focus && mode === 'return') $('returnCode').focus();
+}
+$('modeIssue').addEventListener('click', () => setMode('issue', true));
+$('modeReturn').addEventListener('click', () => setMode('return', true));
+
+// ---------- result box ----------
+function showResult(colour, headline, more) {
+  const box = $('result');
+  box.className = 'result ' + colour;
+  box.innerHTML = '<b>' + esc(headline) + '</b>' + (more ? '<span class="more">' + esc(more) + '</span>' : '');
+  box.hidden = false;
+}
+
+// ---------- ISSUE step 1: member card ----------
+function memberHtml(r) {
+  if (!r.member) {
+    return (
+      '<div class="member no"><div class="name">Unknown card</div>' +
+      'Card ' + esc(r.scanned_code) + ' is not registered to any member. ' +
+      'Check the UID, or give this card to a member on the Members page.</div>'
+    );
+  }
+  const m = r.member;
+  const ok = r.action === 'member_ready';
+  const fines = Number(m.unpaid_fines) > 0 ? '<span class="late">' + rs(m.unpaid_fines) + '</span>' : 'None';
+  return (
+    `<div class="member ${ok ? 'yes' : 'no'}">` +
+    `<div class="name">${esc(m.name)}</div>` +
+    '<dl class="facts">' +
+    `<dt>PRN</dt><dd>${esc(m.prn)}</dd>` +
+    `<dt>Department</dt><dd>${esc(m.department)}, ${m.member_type === 'faculty' ? 'Faculty' : 'Student'}</dd>` +
+    `<dt>Books out</dt><dd>${m.books_out} of ${m.max_books}</dd>` +
+    `<dt>Unpaid fines</dt><dd>${fines}</dd>` +
+    '</dl>' +
+    (ok
+      ? '<div class="verdict ok">OK - can borrow. Now enter the Book ID in step 2.</div>'
+      : `<div class="verdict err">Cannot borrow: ${esc(r.reason)}</div>`) +
+    '</div>'
+  );
+}
+
+async function cardRead(uid) {
+  if (mode !== 'issue') setMode('issue'); // a member card always means "issue"
+  resetIssue();
+  $('memberBox').innerHTML = '<p class="small">Checking card ' + esc(uid) + ' ...</p>';
+  try {
+    const r = await sendScan({ uid: uid });
+    $('memberBox').innerHTML = memberHtml(r);
+    if (r.action === 'member_ready') openStep2(r.member);
+  } catch (err) {
+    $('memberBox').innerHTML = '<div class="member no">' + esc(err.message) + '</div>';
+  }
+}
+
+// typed card UID (works on every browser)
+$('cardForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const uid = $('uidInput').value.trim();
+  if (!uid) {
+    setFieldError($('uidInput'), 'Type the card UID, for example 04:AA:00:01');
+    return;
+  }
+  clearErrors($('cardForm'));
+  $('uidInput').value = '';
+  cardRead(uid);
+});
+
+// ---------- ISSUE step 2: Book ID within 60 s ----------
+function openStep2(m) {
+  member = m;
+  $('cardArea').hidden = true; // keep step 2 on the screen of a phone
+  $('step2').classList.remove('off');
+  $('issueCode').disabled = false;
+  $('issueBtn').disabled = false;
+  $('issueCode').value = '';
+  $('issueCode').focus();
+  $('nextRow').hidden = false;
+  deadline = Date.now() + WINDOW_SECONDS * 1000;
+  clearInterval(timer);
+  timer = setInterval(tick, 1000);
+  tick();
+}
+
+function tick() {
+  const left = Math.ceil((deadline - Date.now()) / 1000);
+  if (left <= 0) {
+    resetIssue();
+    showResult('', 'Time is up', 'The 60 seconds are over. Scan the member card again.');
+    return;
+  }
+  $('countdown').textContent = `Enter within ${WINDOW_SECONDS} s (${left} s left)`;
+  $('countdown').className = 'countdown ' + (left <= 10 ? 'err' : 'ok');
+}
+
+// back to "step 1, no card yet"
+function resetIssue() {
+  member = null;
+  clearInterval(timer);
+  $('cardArea').hidden = false;
+  $('memberBox').innerHTML = '';
+  $('step2').classList.add('off');
+  $('issueCode').value = '';
+  $('issueCode').disabled = true;
+  $('issueBtn').disabled = true;
+  $('countdown').textContent = 'Scan a member card first.';
+  $('countdown').className = 'countdown small';
+  $('nextRow').hidden = true;
+}
+
+$('nextBtn').addEventListener('click', () => {
+  resetIssue();
+  $('result').hidden = true;
+  window.scrollTo(0, 0);
+});
+
+$('issueForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const code = $('issueCode').value.trim();
+  if (!/^[0-9]{4}$/.test(code)) {
+    setFieldError($('issueCode'), 'Book ID must be exactly 4 digits, like 1022');
+    return;
+  }
+  clearErrors($('issueForm'));
+  $('issueCode').value = '';
+  try {
+    const r = await sendScan({ book_code: code, mode: 'issue' });
+    if (r.action === 'issue') {
+      member = r.member;
+      $('memberBox').innerHTML = memberHtml({ action: 'member_ready', member: r.member }); // books out +1
+      showResult(
+        'green',
+        `Issued: ${r.book.title} (Book ID ${r.book.book_code}) to ${r.member.name}. Due ${indianDate(r.due_date)}.`,
+        `Another book for ${r.member.name}? Enter the next Book ID. Otherwise press Next member.`
+      );
+    } else if (/Scan the member card first/.test(r.message)) {
+      resetIssue(); // the server's 60 s window is over
+      showResult('red', 'Scan the member card again', r.message);
+    } else {
+      showResult('red', r.action === 'unregistered' ? 'Book not found' : 'Not issued', r.message);
+    }
+  } catch (err) {
+    showResult('red', 'Not issued', err.message);
+  }
+  if (member) $('issueCode').focus();
+});
+
+// ---------- RETURN ----------
+$('returnForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const code = $('returnCode').value.trim();
+  if (!/^[0-9]{4}$/.test(code)) {
+    setFieldError($('returnCode'), 'Book ID must be exactly 4 digits, like 1022');
+    return;
+  }
+  clearErrors($('returnForm'));
+  $('returnCode').value = '';
+  try {
+    const r = await sendScan({ book_code: code, mode: 'return' });
+    if (r.action === 'return') {
+      const headline = `Returned: ${r.book.title} (Book ID ${r.book.book_code}) from ${r.member.name}.`;
+      if (r.fine) showResult('amber', headline, `Returned ${r.fine.days_late} days late. Fine ${rs(r.fine.amount)} added.`);
+      else showResult('green', headline, 'On time. No fine.');
+    } else {
+      showResult('red', r.action === 'unregistered' ? 'Book not found' : 'Not returned', r.message);
+    }
+  } catch (err) {
+    showResult('red', 'Not returned', err.message);
+  }
+  $('returnCode').focus();
+});
+
+// ---------- CHECK a book (read only) ----------
+$('checkForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const code = $('checkCode').value.trim();
+  const out = $('checkResult');
+  if (!/^[0-9]{4}$/.test(code)) {
+    setFieldError($('checkCode'), 'Book ID must be exactly 4 digits, like 1015');
+    return;
+  }
+  clearErrors($('checkForm'));
+  try {
+    const c = await api('/api/copies/code/' + code);
+    const late = c.days_late > 0;
+    let html =
+      `<div class="member"><div class="name">${esc(c.title)}</div><dl class="facts">` +
+      `<dt>Book ID</dt><dd>${esc(c.book_code)}</dd>` +
+      `<dt>Author</dt><dd>${esc(c.author)}</dd>` +
+      `<dt>Shelf</dt><dd>${esc(c.shelf_location || '-')}</dd>` +
+      `<dt>Status</dt><dd>${statusBadge(late ? 'overdue' : c.status)}</dd>`;
+    if (c.borrower) {
+      html +=
+        `<dt>With</dt><dd>${esc(c.borrower)} (PRN ${esc(c.prn)})</dd>` +
+        `<dt>Due date</dt><dd>${indianDate(c.due_date)}` +
+        (late ? ` <span class="late">${c.days_late} days late, fine so far ${rs(c.days_late * 2)}</span>` : '') +
+        '</dd></dl>' + contactLinks({ name: c.borrower, phone: c.phone, email: c.email, title: c.title, code: c.book_code, due: c.due_date, daysLate: c.days_late });
+    } else {
+      html += '</dl>';
+    }
+    out.innerHTML = html + '</div>';
+  } catch (err) {
+    out.innerHTML = '<p class="note err">' + esc(err.message) + '</p>'; // "No book with ID 1234"
+  }
+});
+
+// ---------- recent scans of THIS device (from scan_logs, survives a reload) ----------
+function scannedWhat(r) {
+  if (r.member_name) return twoLines(r.member_name, 'Card ' + r.scanned_code);
+  if (r.book_title) return twoLines(r.book_title, 'Book ID ' + r.scanned_code);
+  return twoLines(r.scanned_code, r.scan_type === 'member' || r.scanned_code.includes(':') ? 'Unknown card' : 'Unknown Book ID');
+}
+
 async function loadRecent() {
-  const box = document.getElementById('history');
   try {
     const rows = await api('/api/scans/recent?device_id=' + encodeURIComponent(deviceId) + '&limit=5');
-    for (const r of rows) r.when = indianDate(r.scanned_at).slice(0, 5) + ' ' + String(r.scanned_at).slice(11, 19);
-    box.innerHTML = rows.length
-      ? makeTable(rows, [['when', 'Time'], ['scanned_code', 'Card / Book ID'], ['action', 'Result'], ['message', 'Message']])
-      : '<p class="small">No scans from this device yet.</p>';
+    $('history').innerHTML = makeTable(
+      rows,
+      [
+        [(r) => esc(shortTime(r.scanned_at)), 'Time'],
+        [scannedWhat, 'Scanned'],
+        [(r) => actionBadge(r.action, r.message), 'Result'],
+      ],
+      null,
+      'No scans from this device yet.'
+    );
   } catch (err) {
-    box.innerHTML = '<p class="err">Could not load recent scans: ' + esc(err.message) + '</p>';
-  }
-}
-loadRecent();
-
-// After a card is accepted, the next Book ID within 60 s is issued to that member.
-function afterResult(r) {
-  if (r.action === 'member_ready') {
-    windowMsg.textContent = ' - Enter Book ID within 60 s for ' + r.member.name;
-    codeInput.focus();
-    clearTimeout(windowTimer);
-    windowTimer = setTimeout(() => {
-      windowMsg.textContent = ' - 60 s are over, tap the card again to issue.';
-    }, 60000);
-  } else if (r.action === 'rejected' && r.member && !r.book) {
-    // a rejected card closes the window (the server checks the latest card on this device)
-    clearTimeout(windowTimer);
-    windowMsg.textContent = '';
+    $('history').innerHTML = '<p class="err">Could not load recent scans: ' + esc(err.message) + '</p>';
   }
 }
 
-
-// ---------- Step 1: typed card UID (works on any browser) ----------
-document.getElementById('cardForm').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const uid = uidInput.value.trim();
-  if (uid) sendScan({ uid: uid });
-  uidInput.value = '';
-});
-
-// ---------- Step 2: typed 4-digit Book ID ----------
-document.getElementById('bookForm').addEventListener('submit', (e) => {
-  e.preventDefault(); // the browser already checked pattern="[0-9]{4}"
-  sendScan({ book_code: codeInput.value.trim() });
-  codeInput.value = '';
-  codeInput.focus();
-});
-
-// Suggestions: member card UIDs, and Book IDs with their titles.
-async function loadSuggestions() {
+// card UID suggestions for the typed field (name shown next to each UID)
+async function loadCardList() {
   try {
-    const [members, copies] = await Promise.all([api('/api/members'), api('/api/copies')]);
-    document.getElementById('uidList').innerHTML = members
+    const members = await api('/api/members');
+    $('uidList').innerHTML = members
       .filter((m) => m.rfid_uid)
       .map((m) => '<option value="' + esc(m.rfid_uid) + '">' + esc(m.name) + '</option>')
-      .join('');
-    document.getElementById('codeList').innerHTML = copies
-      .map((c) => '<option value="' + esc(c.book_code) + '">' + esc(c.title) + ' (' + c.status + ')</option>')
       .join('');
   } catch (err) {
     // suggestions are optional
   }
 }
-loadSuggestions();
 
-// ---------- Step 1: Web NFC card tap (Chrome on Android, HTTPS only) ----------
-const nfcBtn = document.getElementById('nfcBtn');
-const nfcStatus = document.getElementById('nfcStatus');
-const nfcSupported = 'NDEFReader' in window;
-if (!nfcSupported) {
-  nfcStatus.textContent = 'Web NFC is not supported here (it needs Chrome on Android over HTTPS). Type the card UID instead.';
-}
-
+// ---------- Web NFC card tap (Chrome on Android, HTTPS only) ----------
+const nfcBtn = $('nfcBtn');
+const nfcStatus = $('nfcStatus');
+const hasNfc = 'NDEFReader' in window;
 let lastUid = '';
 let lastTime = 0;
 
-nfcBtn.addEventListener('click', async () => {
-  if (!nfcSupported) {
-    resultBox.className = 'msg red';
-    resultBox.textContent = 'Web NFC is not supported on this browser/device. Use Chrome on an Android phone, or type the card UID.';
-    return;
-  }
-  try {
-    const reader = new NDEFReader();
-    await reader.scan(); // Chrome asks for NFC permission the first time (needs a button tap)
-    nfcBtn.disabled = true;
-    nfcStatus.textContent = 'NFC is on. Hold a member card against the back of the phone.';
+if (!hasNfc) {
+  nfcBtn.disabled = true;
+  nfcStatus.textContent = 'This browser cannot read NFC cards (needs Chrome on an Android phone). Type the card UID below.';
+}
 
-    reader.onreading = (event) => {
-      const uid = event.serialNumber; // e.g. "04:04:4a:e2:1c:15:91"
-      if (!uid) {
-        nfcStatus.textContent = 'This card has no serial number.';
-        return;
-      }
-      // the same card is often read twice while it is held near the phone - ignore repeats for 3 s
-      if (uid === lastUid && Date.now() - lastTime < 3000) return;
-      lastUid = uid;
-      lastTime = Date.now();
-      sendScan({ uid: uid });
-    };
-    reader.onreadingerror = () => {
-      nfcStatus.textContent = 'Could not read that card. Try again (the card may need to be NDEF formatted).';
-    };
-  } catch (err) {
-    nfcStatus.textContent = 'NFC error: ' + err.message + ' (is NFC switched on in phone settings?)';
-  }
+async function startNfc() {
+  const reader = new NDEFReader();
+  await reader.scan(); // the first time Chrome asks for permission (needs a button tap)
+  nfcBtn.hidden = true;
+  nfcStatus.className = 'note ok';
+  nfcStatus.textContent = 'NFC is on. Hold the member card against the back of the phone.';
+  reader.onreading = (event) => {
+    const uid = event.serialNumber; // e.g. "04:04:4a:e2:1c:15:91"
+    if (!uid) return;
+    // a card held near the phone is often read twice - ignore the same card for 3 s
+    if (uid === lastUid && Date.now() - lastTime < 3000) return;
+    lastUid = uid;
+    lastTime = Date.now();
+    cardRead(uid);
+  };
+  reader.onreadingerror = () => {
+    nfcStatus.textContent = 'Could not read that card. Hold it still against the phone and try again.';
+  };
+}
+
+nfcBtn.addEventListener('click', () => {
+  startNfc().catch((err) => {
+    nfcStatus.className = 'hint err';
+    nfcStatus.textContent = 'NFC error: ' + err.message + ' (is NFC switched on in the phone settings?)';
+  });
 });
+
+// NFC permission already given earlier -> start reading at once, no tap needed after a reload
+if (hasNfc && navigator.permissions) {
+  navigator.permissions
+    .query({ name: 'nfc' })
+    .then((p) => {
+      if (p.state === 'granted') return startNfc();
+    })
+    .catch(() => {});
+}
+
+setMode(mode, false);
+loadRecent();
+loadCardList();

@@ -29,8 +29,13 @@ const EXPLAINS = [
     sql: "SELECT log_id, scanned_code, action FROM scan_logs WHERE device_id = 'desk-pc-01' AND scan_type = 'member' AND scanned_at >= NOW() - INTERVAL 60 SECOND ORDER BY scanned_at DESC LIMIT 1",
   },
   {
-    title: 'D2. Last 5 scans of one device (scan page history, same index as D)',
-    sql: "SELECT log_id, scanned_code, action, message, scanned_at FROM scan_logs WHERE device_id = 'desk-pc-01' ORDER BY scanned_at DESC, log_id DESC LIMIT 5",
+    title: 'D2. Recent scans of one device with member name / book title (scan page, same index as D)',
+    sql:
+      "SELECT s.log_id, s.scanned_code, s.action, s.scanned_at, m.name, b.title FROM scan_logs s " +
+      "LEFT JOIN members m ON s.scan_type = 'member' AND m.rfid_uid = s.scanned_code " +
+      "LEFT JOIN book_copies c ON s.scan_type = 'book' AND c.book_code = s.scanned_code " +
+      "LEFT JOIN books b ON b.book_id = c.book_id " +
+      "WHERE s.device_id = 'desk-pc-01' ORDER BY s.scanned_at DESC, s.log_id DESC LIMIT 5",
   },
   {
     title: 'E. Member card tap: lookup by RFID card UID (UNIQUE rfid_uid already indexed)',

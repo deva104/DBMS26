@@ -19,9 +19,12 @@ async function tapCard(uid, device) {
   scansSent++;
   return api('POST', '/api/scan', { uid, device_id: `${RUN}-${device}` });
 }
-async function typeBook(code, device) {
+// mode = 'issue' | 'return' (the buttons on the Issue / Return page); left out = 'auto'
+async function typeBook(code, device, mode) {
   scansSent++;
-  return api('POST', '/api/scan', { book_code: code, device_id: `${RUN}-${device}` });
+  const body = { book_code: code, device_id: `${RUN}-${device}` };
+  if (mode) body.mode = mode;
+  return api('POST', '/api/scan', body);
 }
 
 async function one(sql, params = []) {
@@ -162,6 +165,38 @@ async function main() {
   r = await api('POST', '/api/scan', { uid: MEMBER_UID });
   check('    missing device_id -> 400', r.status === 400, JSON.stringify(r.body));
 
+  // 15a. ISSUE mode: an issued copy is refused (nothing is returned by mistake)
+  await tapCard(MEMBER_UID, 'M');
+  r = await typeBook(BOOK_CODE, 'M', 'issue');
+  check('15a. Issue mode, card + Book ID -> ISSUE', r.body?.action === 'issue', JSON.stringify(r.body));
+  r = await typeBook(BOOK_CODE, 'N', 'issue');
+  check('     issue mode, copy already out -> rejected "already issued to <name>. Use Return."',
+    r.body?.action === 'rejected' && r.body?.message === 'This book is already issued to Test Active Student. Use Return.', JSON.stringify(r.body));
+  row = await one('SELECT COUNT(*) AS n FROM issues WHERE copy_id = ? AND return_date IS NULL', [copy.copy_id]);
+  check('     DB: copy is still out (not returned)', row.n === 1, 'open issues: ' + row.n);
+
+  // 15b. RETURN mode: returns an issued copy, refuses a copy on the shelf
+  r = await typeBook(BOOK_CODE, 'N', 'return');
+  check('15b. Return mode, copy out -> RETURN', r.body?.action === 'return', JSON.stringify(r.body));
+  r = await typeBook(BOOK_CODE, 'N', 'return');
+  check('     return mode, copy on the shelf -> rejected "This book is not issued."',
+    r.body?.action === 'rejected' && /^This book is not issued./.test(r.body?.message), JSON.stringify(r.body));
+  row = await one('SELECT status FROM book_copies WHERE copy_id = ?', [copy.copy_id]);
+  check('     DB: copy still available', row.status === 'available', row.status);
+
+  // 15c. ISSUE mode without a card -> refused (auto mode would only show info)
+  r = await typeBook(BOOK_CODE, 'O', 'issue');
+  check('15c. Issue mode, no card in 60 s -> rejected "Scan the member card first"',
+    r.body?.action === 'rejected' && /Scan the member card first/.test(r.body?.message), JSON.stringify(r.body));
+  r = await api('POST', '/api/scan', { book_code: BOOK_CODE, device_id: `${RUN}-O`, mode: 'borrow' });
+  check('     unknown mode -> 400 (nothing logged)', r.status === 400 && /mode/.test(r.body?.error), JSON.stringify(r.body));
+
+  // 15d. card reply carries PRN and the reason when refused (shown on the Issue page)
+  r = await tapCard(MEMBER_UID, 'P');
+  check('15d. Card reply has PRN, books out and limit', r.body?.member?.prn === '209901070198' && r.body.member.books_out === 0 && r.body.member.max_books === 3, JSON.stringify(r.body?.member));
+  r = await tapCard(BLOCKED_UID, 'P');
+  check('     refused card reply has reason "member is blocked"', r.body?.reason === 'member is blocked', JSON.stringify(r.body));
+
   // 15. every valid scan was logged and every log row got its final action
   row = await one("SELECT COUNT(*) AS n, SUM(action = 'pending') AS pending FROM scan_logs WHERE device_id LIKE ?", [RUN + '-%']);
   check(`15. scan_logs has all ${scansSent} scans`, row.n === scansSent, `logged ${row.n}`);
@@ -173,6 +208,10 @@ async function main() {
   r = await api('GET', `/api/scans/recent?device_id=${RUN}-A&limit=5`);
   check('16. Recent scans of device A: 2 rows, newest first (issue, then card)',
     r.status === 200 && r.body.length === 2 && r.body[0].action === 'issue' && r.body[1].action === 'member_ready', JSON.stringify(r.body));
+  check('    recent scans show the book title and the member name (LEFT JOINs)',
+    r.body[0]?.book_title === 'Database System Concepts (7th Ed.)' && r.body[1]?.member_name === 'Test Active Student', JSON.stringify(r.body));
+  r = await api('GET', `/api/scans/recent?device_id=${RUN}-K&limit=5`);
+  check('    unknown card / Book ID -> no name, no title', r.body.length === 2 && r.body.every((x) => x.member_name === null && x.book_title === null), JSON.stringify(r.body));
   r = await api('GET', `/api/scans/recent?device_id=${RUN}-A&limit=1`);
   check('    limit=1 -> only the newest scan', r.status === 200 && r.body.length === 1 && r.body[0].scanned_code === BOOK_CODE, JSON.stringify(r.body));
   r = await api('GET', '/api/scans/recent');

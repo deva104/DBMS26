@@ -3,6 +3,10 @@
 //                             or the card UID typed by hand)
 //   { book_code, device_id }  a 4-digit BOOK ID typed by the librarian
 //                             (written inside the book's cover, like an accession number)
+// Optional "mode" (what the librarian chose on the Issue / Return page):
+//   'auto'   (default) the server decides: copy out -> return, copy in -> issue or info
+//   'issue'  only issue: a copy that is already out is refused ("Use Return")
+//   'return' only return: a copy on the shelf is refused ("This book is not issued.")
 //
 // What happens:
 //   card of a member        -> check borrowing rules -> "member_ready" or "rejected"
@@ -17,6 +21,7 @@ const { httpError, normalizeUid, bookCode } = require('../helpers');
 
 // Business rules (also written as plain numbers inside the SQL below):
 //   loan period = 14 days, fine = Rs 2 per late day, issue window = 60 seconds.
+const MODES = ['auto', 'issue', 'return'];
 
 router.post('/', async (req, res) => {
   const body = req.body || {};
@@ -33,6 +38,9 @@ router.post('/', async (req, res) => {
   }
   const scannedCode = hasUid ? normalizeUid(body.uid) : bookCode(body.book_code); // 400 if badly formed
 
+  const mode = body.mode === undefined || body.mode === null || body.mode === '' ? 'auto' : String(body.mode);
+  if (!MODES.includes(mode)) throw httpError(400, 'mode must be issue, return or auto');
+
   // 1. Log the scan FIRST, so every scan is recorded even if a later step fails.
   const [logged] = await pool.execute('INSERT INTO scan_logs (scanned_code, device_id) VALUES (?, ?)', [
     scannedCode,
@@ -42,7 +50,7 @@ router.post('/', async (req, res) => {
 
   let result;
   try {
-    result = hasUid ? await handleCard(scannedCode) : await handleBookCode(scannedCode, deviceId, logId);
+    result = hasUid ? await handleCard(scannedCode) : await handleBookCode(scannedCode, deviceId, logId, mode);
   } catch (err) {
     await saveLog(logId, 'unknown', 'rejected', 'Server error while processing this scan');
     throw err;
@@ -73,7 +81,7 @@ async function handleCard(uid) {
 }
 
 // ---------- Book ID typed ----------
-async function handleBookCode(code, deviceId, logId) {
+async function handleBookCode(code, deviceId, logId, mode) {
   // UNIQUE index on book_code -> one-row lookup
   const [copies] = await pool.execute(
     `SELECT c.copy_id, c.book_code, c.status, c.shelf_location, b.book_id, b.title, b.author
@@ -86,13 +94,42 @@ async function handleBookCode(code, deviceId, logId) {
   }
   const copy = copies[0];
 
-  if (copy.status === 'issued') return returnCopy(copy);
-  if (copy.status === 'lost') return bookInfo(copy, 'This copy is marked LOST. ');
+  // Copy is out -> return it (in "issue" mode refuse: the librarian pressed the wrong button)
+  if (copy.status === 'issued') {
+    if (mode === 'issue') return alreadyIssued(copy);
+    return returnCopy(copy);
+  }
 
-  // Copy is on the shelf: was a member card tapped on THIS device in the last 60 seconds?
+  if (copy.status === 'lost') {
+    if (mode === 'auto') return bookInfo(copy, 'This copy is marked LOST. ');
+    return refuse(copy, 'This copy is marked lost. If it was found, set it to available on the Books page.');
+  }
+
+  // Copy is on the shelf.
+  if (mode === 'return') {
+    return refuse(copy, `This book is not issued. "${copy.title}" (Book ID ${copy.book_code}) is already on the shelf.`);
+  }
+  // Was a member card tapped on THIS device in the last 60 seconds?
   const memberId = await findReadyMember(deviceId, logId);
   if (memberId) return issueCopy(memberId, copy);
+  if (mode === 'issue') return refuse(copy, 'No member card on this device in the last 60 s. Scan the member card first.');
   return bookInfo(copy, '');
+}
+
+// A Book ID that cannot be used in the chosen mode -> "rejected", nothing changes.
+function refuse(copy, message) {
+  return { scan_type: 'book', action: 'rejected', message, book: bookJson(copy) };
+}
+
+// Issue mode, but the copy is already out: say who has it.
+async function alreadyIssued(copy) {
+  const [loans] = await pool.execute(
+    `SELECT m.name FROM issues i JOIN members m ON m.member_id = i.member_id
+     WHERE i.copy_id = ? AND i.return_date IS NULL`,
+    [copy.copy_id]
+  );
+  const who = loans.length ? ` to ${loans[0].name}` : '';
+  return refuse(copy, `This book is already issued${who}. Use Return.`);
 }
 
 // ---------- member rules ----------
@@ -101,7 +138,7 @@ async function handleBookCode(code, deviceId, logId) {
 // conn can be the pool or a transaction connection.
 async function getMemberStatus(conn, memberId) {
   const [rows] = await conn.execute(
-    `SELECT m.member_id, m.name, m.department, m.member_type, m.status, m.max_books,
+    `SELECT m.member_id, m.prn, m.name, m.department, m.member_type, m.status, m.max_books,
             (SELECT COUNT(*) FROM issues i
               WHERE i.member_id = m.member_id AND i.return_date IS NULL) AS books_out,
             (SELECT COALESCE(SUM(f.amount), 0) FROM fines f
@@ -118,7 +155,7 @@ async function getMemberStatus(conn, memberId) {
 // Returns null when the member may borrow, otherwise the reason.
 function whyCannotBorrow(m) {
   if (m.status !== 'active') return 'member is blocked';
-  if (Number(m.unpaid_fines) > 0) return `unpaid fine of Rs ${m.unpaid_fines}`;
+  if (Number(m.unpaid_fines) > 0) return `unpaid fine of Rs ${Number(m.unpaid_fines)}`;
   if (m.books_out >= m.max_books) return `limit reached (${m.books_out} of ${m.max_books} books)`;
   return null;
 }
@@ -126,9 +163,11 @@ function whyCannotBorrow(m) {
 function memberJson(m) {
   return {
     member_id: m.member_id,
+    prn: m.prn,
     name: m.name,
     department: m.department,
     member_type: m.member_type,
+    status: m.status,
     books_out: m.books_out,
     max_books: m.max_books,
     unpaid_fines: m.unpaid_fines,
@@ -151,7 +190,13 @@ async function memberScan(memberId) {
   const m = await getMemberStatus(pool, memberId);
   const reason = whyCannotBorrow(m);
   if (reason) {
-    return { scan_type: 'member', action: 'rejected', message: `${m.name} - cannot borrow: ${reason}`, member: memberJson(m) };
+    return {
+      scan_type: 'member',
+      action: 'rejected',
+      message: `${m.name} - cannot borrow: ${reason}`,
+      reason,
+      member: memberJson(m),
+    };
   }
   return {
     scan_type: 'member',

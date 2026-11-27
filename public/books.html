@@ -7,76 +7,147 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="nav">
-  <b>Library RFID</b>
-  <a href="scan.html">Scan</a>
+<nav class="nav"><div class="nav-in">
+  <span class="brand">Library RFID</span>
+  <a href="scan.html">Issue / Return</a>
   <a href="dashboard.html">Dashboard</a>
   <a href="members.html">Members</a>
   <a href="books.html" class="here">Books</a>
   <a href="reports.html">Reports</a>
-</div>
+</div></nav>
 
 <main>
-  <h2>Books</h2>
+  <h1>Books</h1>
+  <p class="lead">Find a book or one copy by its Book ID, see who has it, and add books and copies.</p>
 
-  <!-- SEARCH: one value only, separate from the add / edit form below -->
-  <form id="searchForm" class="box search">
-    <b>Search books</b><br>
-    <input id="search" type="search" placeholder="title, author, ISBN, publisher, category or 4-digit Book ID" autocomplete="off">
-    <button type="submit">Search</button>
-    <button type="button" id="showAll">Show all</button>
-    <span id="searchInfo" class="small"></span>
-  </form>
-
-  <!-- shown when the search text is a 4-digit Book ID: that exact copy -->
-  <div id="copyMatch"></div>
-
-  <p id="listMsg"></p>
-  <div id="books"></div>
-
-  <!-- copies of one book, shown after clicking "Copies" -->
-  <div id="copiesSection" style="display:none">
-    <h3 id="copiesTitle">Copies</h3>
-    <div id="copies"></div>
-    <form id="copyForm" class="box">
-      <b id="copyFormTitle">Add copy</b><br>
-      <input type="hidden" name="copy_id">
-      <label>Book ID <input name="book_code" inputmode="numeric" maxlength="4" pattern="[0-9]{4}"
-             title="exactly 4 digits" size="6" required></label>
-      <label>Shelf <input name="shelf_location" size="8"></label>
-      <label>Status
-        <select name="status"><option>available</option><option>lost</option><option>issued</option></select>
-      </label>
-      <button type="submit">Save copy</button>
-      <button type="button" id="copyClear">Clear</button>
-      <span id="copyMsg"></span>
+  <!-- SEARCH: its own box, one value, never uses the add / edit form -->
+  <section class="card">
+    <form id="searchForm" class="field" novalidate>
+      <label for="search">Search books</label>
+      <div class="row">
+        <input id="search" type="search" placeholder="e.g. Algorithms or 1015" autocomplete="off">
+        <button type="submit" class="btn-primary">Search</button>
+      </div>
+      <span class="hint">Matches title, author, ISBN, publisher or category. A 4-digit Book ID (e.g. 1015) also shows that exact copy and who has it.</span>
     </form>
-  </div>
+  </section>
 
-  <h3>Add / edit book</h3>
-  <form id="bookForm" class="box">
-    <b id="bookFormTitle">New book</b><br>
-    <input type="hidden" name="book_id">
-    <label>ISBN <input name="isbn" size="18" required></label>
-    <label>Title <input name="title" size="30" required></label>
-    <label>Author <input name="author" size="24" required></label>
-    <label>Publisher <input name="publisher" size="18"></label>
-    <label>Year <input name="pub_year" size="5" inputmode="numeric"></label>
-    <label>Category <select name="category_id" id="catSelect"></select></label>
-    <br>
-    <button type="submit">Save book</button>
-    <button type="button" id="bookClear">Clear form</button>
-    <span id="bookMsg"></span>
-  </form>
+  <!-- shown when the search text is a 4-digit Book ID: that exact copy and who has it -->
+  <section class="card" id="copyMatch" hidden></section>
 
-  <h3>Categories</h3>
-  <p class="small">A category can only be deleted when no book uses it.</p>
-  <div id="cats"></div>
-  <form id="catForm" class="box">
-    New category: <input name="name" size="24" required>
-    <button type="submit">Add category</button>
-    <span id="catMsg"></span>
-  </form>
+  <section class="card">
+    <div class="card-head">
+      <h2 id="listTitle">All books</h2>
+      <button type="button" id="addBtn" class="btn-primary">+ Add book</button>
+    </div>
+    <p id="listMsg" class="form-msg"></p>
+    <div id="books"><p class="empty">Loading...</p></div>
+  </section>
+
+  <!-- one book with its copies (opened by "View") -->
+  <section class="card" id="detail" hidden>
+    <div class="card-head">
+      <h2 id="detailTitle">Book</h2>
+      <div class="buttons">
+        <button type="button" id="detailEdit">Edit book</button>
+        <button type="button" id="detailDelete" class="btn-danger">Delete book</button>
+        <button type="button" id="detailClose">Close</button>
+      </div>
+    </div>
+    <p id="detailMsg" class="form-msg"></p>
+    <dl class="facts" id="detailFacts"></dl>
+
+    <div class="card-head">
+      <h3>Copies</h3>
+      <button type="button" id="addCopyBtn" class="btn-small btn-primary">+ Add copy</button>
+    </div>
+    <div id="copies"></div>
+
+    <form id="copyForm" class="or" novalidate hidden>
+      <h3 id="copyFormTitle">Add copy</h3>
+      <input type="hidden" name="copy_id">
+      <div class="grid2">
+        <div class="field">
+          <label for="c_code">Book ID</label>
+          <input id="c_code" name="book_code" inputmode="numeric" maxlength="4" pattern="[0-9]{4}"
+                 title="Book ID must be exactly 4 digits, like 1026" required>
+          <span class="hint">4 digits, write it inside the front cover. The next free number is filled in.</span>
+        </div>
+        <div class="field">
+          <label for="c_shelf">Shelf</label>
+          <input id="c_shelf" name="shelf_location" maxlength="20" placeholder="CS-1A">
+        </div>
+        <div class="field">
+          <label for="c_status">Status</label>
+          <select id="c_status" name="status">
+            <option value="available">Available</option>
+            <option value="lost">Lost</option>
+            <option value="issued">Issued (change it on the Issue / Return page)</option>
+          </select>
+        </div>
+      </div>
+      <p class="form-msg"></p>
+      <div class="buttons">
+        <button type="submit" class="btn-primary">Save copy</button>
+        <button type="button" id="copyCancel">Cancel</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- add / edit book form, hidden until "+ Add book" or "Edit" -->
+  <section class="card" id="formCard" hidden>
+    <h2 id="formTitle">Add book</h2>
+    <form id="bookForm" novalidate>
+      <input type="hidden" name="book_id">
+      <div class="grid2">
+        <div class="field">
+          <label for="b_title">Title</label>
+          <input id="b_title" name="title" maxlength="200" required>
+        </div>
+        <div class="field">
+          <label for="b_author">Author</label>
+          <input id="b_author" name="author" maxlength="150" required>
+        </div>
+        <div class="field">
+          <label for="b_isbn">ISBN</label>
+          <input id="b_isbn" name="isbn" maxlength="20" placeholder="978-93-5532-503-6" required>
+          <span class="hint">The publisher's number for the title (same for every copy).</span>
+        </div>
+        <div class="field">
+          <label for="b_cat">Category</label>
+          <select id="b_cat" name="category_id"></select>
+        </div>
+        <div class="field">
+          <label for="b_pub">Publisher</label>
+          <input id="b_pub" name="publisher" maxlength="100">
+        </div>
+        <div class="field">
+          <label for="b_year">Year</label>
+          <input id="b_year" name="pub_year" inputmode="numeric" maxlength="4" pattern="(19|20)[0-9]{2}"
+                 title="Year like 2019">
+        </div>
+      </div>
+      <p class="form-msg"></p>
+      <div class="buttons">
+        <button type="submit" class="btn-primary">Save book</button>
+        <button type="button" id="cancelBtn">Cancel</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Categories</h2>
+    <p class="small">A category can only be deleted when no book uses it.</p>
+    <div id="cats"><p class="empty">Loading...</p></div>
+    <form id="catForm" class="or field" novalidate>
+      <label for="catName">New category</label>
+      <div class="row">
+        <input id="catName" name="name" maxlength="60" placeholder="e.g. Mathematics" required>
+        <button type="submit">Add category</button>
+      </div>
+      <p class="form-msg"></p>
+    </form>
+  </section>
 </main>
 
 <script src="js/common.js"></script>

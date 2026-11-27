@@ -7,33 +7,47 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="nav">
-  <b>Library RFID</b>
-  <a href="scan.html">Scan</a>
+<nav class="nav"><div class="nav-in">
+  <span class="brand">Library RFID</span>
+  <a href="scan.html">Issue / Return</a>
   <a href="dashboard.html">Dashboard</a>
   <a href="members.html">Members</a>
   <a href="books.html">Books</a>
   <a href="reports.html" class="here">Reports</a>
-</div>
+</div></nav>
 
 <main>
-  <h2>Reports</h2>
-  <form id="reportForm" class="box">
-    Report: <select id="reportSelect"></select>
-    <span id="memberBox" style="display:none">
-      Member: <select id="memberSelect"></select>
-    </span>
-    <button type="submit">Run</button>
-    <span id="msg"></span>
-  </form>
+  <h1>Reports</h1>
+  <p class="lead">Ready-made reports on the library data. Each one is a single SQL query from db/queries.sql.</p>
 
-  <p id="notes" class="small"></p>
-  <div id="result"></div>
+  <section class="card">
+    <form id="reportForm" novalidate>
+      <div class="grid2">
+        <div class="field">
+          <label for="reportSelect">Report</label>
+          <select id="reportSelect"></select>
+          <span class="hint" id="about"></span>
+        </div>
+        <div class="field" id="memberBox" hidden>
+          <label for="memberSelect">Member</label>
+          <select id="memberSelect"></select>
+        </div>
+      </div>
+      <button type="submit" class="btn-primary">Show report</button>
+      <p class="form-msg"></p>
+    </form>
+  </section>
 
-  <details>
-    <summary>Show SQL</summary>
-    <pre id="sql" class="box"></pre>
-  </details>
+  <section class="card" id="resultCard" hidden>
+    <h2 id="resultTitle">Result</h2>
+    <div id="result"></div>
+    <p class="count" id="rowCount"></p>
+    <details class="or">
+      <summary>Show SQL</summary>
+      <p class="small" id="notes"></p>
+      <pre id="sql"></pre>
+    </details>
+  </section>
 </main>
 
 <script src="js/common.js"></script>

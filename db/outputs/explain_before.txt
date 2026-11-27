@@ -1,5 +1,5 @@
 EXPLAIN output BEFORE creating db/indexes.sql
-Generated: 27/11/2026, 8:38:04 pm IST
+Generated: 27/11/2026, 11:29:31 pm IST
 
 ==============================================================================
 A. Books member 1 currently holds (borrow-limit check, runs on every issue)
@@ -69,21 +69,30 @@ Plan (FORMAT=TREE):
 
 
 ==============================================================================
-D2. Last 5 scans of one device (scan page history, same index as D)
-SELECT log_id, scanned_code, action, message, scanned_at FROM scan_logs WHERE device_id = 'desk-pc-01' ORDER BY scanned_at DESC, log_id DESC LIMIT 5
+D2. Recent scans of one device with member name / book title (scan page, same index as D)
+SELECT s.log_id, s.scanned_code, s.action, s.scanned_at, m.name, b.title FROM scan_logs s LEFT JOIN members m ON s.scan_type = 'member' AND m.rfid_uid = s.scanned_code LEFT JOIN book_copies c ON s.scan_type = 'book' AND c.book_code = s.scanned_code LEFT JOIN books b ON b.book_id = c.book_id WHERE s.device_id = 'desk-pc-01' ORDER BY s.scanned_at DESC, s.log_id DESC LIMIT 5
 
-+----+-------------+-----------+------------+------+---------------+------+---------+------+------+----------+-----------------------------+
-| id | select_type | table     | partitions | type | possible_keys | key  | key_len | ref  | rows | filtered | Extra                       |
-+----+-------------+-----------+------------+------+---------------+------+---------+------+------+----------+-----------------------------+
-| 1  | SIMPLE      | scan_logs | NULL       | ALL  | NULL          | NULL | NULL    | NULL | 31   | 10       | Using where; Using filesort |
-+----+-------------+-----------+------------+------+---------------+------+---------+------+------+----------+-----------------------------+
-1 row
++----+-------------+-------+------------+--------+---------------+-----------+---------+---------------------------+------+----------+-----------------------------+
+| id | select_type | table | partitions | type   | possible_keys | key       | key_len | ref                       | rows | filtered | Extra                       |
++----+-------------+-------+------------+--------+---------------+-----------+---------+---------------------------+------+----------+-----------------------------+
+| 1  | SIMPLE      | s     | NULL       | ALL    | NULL          | NULL      | NULL    | NULL                      | 31   | 10       | Using where; Using filesort |
+| 1  | SIMPLE      | m     | NULL       | eq_ref | rfid_uid      | rfid_uid  | 131     | library_db.s.scanned_code | 1    | 100      | Using index condition       |
+| 1  | SIMPLE      | c     | NULL       | eq_ref | book_code     | book_code | 16      | library_db.s.scanned_code | 1    | 100      | Using index condition       |
+| 1  | SIMPLE      | b     | NULL       | eq_ref | PRIMARY       | PRIMARY   | 4       | library_db.c.book_id      | 1    | 100      | NULL                        |
++----+-------------+-------+------------+--------+---------------+-----------+---------+---------------------------+------+----------+-----------------------------+
+4 rows
 
 Plan (FORMAT=TREE):
--> Limit: 5 row(s)  (cost=3.35 rows=5)
-    -> Sort: scan_logs.scanned_at DESC, scan_logs.log_id DESC, limit input to 5 row(s) per chunk  (cost=3.35 rows=31)
-        -> Filter: (scan_logs.device_id = 'desk-pc-01')  (cost=3.35 rows=31)
-            -> Table scan on scan_logs  (cost=3.35 rows=31)
+-> Limit: 5 row(s)  (cost=15 rows=5)
+    -> Nested loop left join  (cost=15 rows=31)
+        -> Nested loop left join  (cost=11.1 rows=31)
+            -> Nested loop left join  (cost=7.23 rows=31)
+                -> Sort: s.scanned_at DESC, s.log_id DESC, limit input to 5 row(s) per chunk  (cost=3.35 rows=31)
+                    -> Filter: (s.device_id = 'desk-pc-01')  (cost=3.35 rows=31)
+                        -> Table scan on s  (cost=3.35 rows=31)
+                -> Single-row index lookup on m using rfid_uid (rfid_uid=s.scanned_code), with index condition: <if>(is_not_null_compl(m), (s.scan_type = 'member'), true)  (cost=0.282 rows=1)
+            -> Single-row index lookup on c using book_code (book_code=s.scanned_code), with index condition: <if>(is_not_null_compl(c), ((s.scan_type = 'book') and (c.book_code = s.scanned_code)), true)  (cost=0.282 rows=1)
+        -> Single-row index lookup on b using PRIMARY (book_id=c.book_id)  (cost=0.282 rows=1)
 
 
 ==============================================================================

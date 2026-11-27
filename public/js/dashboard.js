@@ -4,32 +4,66 @@
 let lastId = 0; // newest scan_logs.log_id we have shown
 let lastCounts = ''; // counts from the previous poll, to notice changes
 let logs = [];
+let lastOk = 0; // time of the last successful poll
 
+const memberCell = (r) => twoLines(r.member, 'PRN ' + r.prn);
+const bookCell = (r) => twoLines(r.title, 'Book ID ' + r.book_code);
+const dueCell = (r) => dateCell(r.due_date);
 // Call / WhatsApp / Email links for one loan row from /api/issues
-function loanLinks(r) {
-  return contactLinks({ name: r.member, phone: r.phone, email: r.email, title: r.title, code: r.book_code, due: r.due_date, daysLate: r.days_late });
-}
+const contactCell = (r) =>
+  contactLinks({ name: r.member, phone: r.phone, email: r.email, title: r.title, code: r.book_code, due: r.due_date, daysLate: r.days_late });
 
 async function loadLists() {
   const [open, overdue] = await Promise.all([api('/api/issues?status=open'), api('/api/issues?status=overdue')]);
   document.getElementById('overdue').innerHTML = makeTable(
     overdue,
-    [['member', 'Member'], ['prn', 'PRN'], ['title', 'Book'], ['book_code', 'Book ID'], ['due_date', 'Due'], ['days_late', 'Days late']],
-    loanLinks
+    [
+      [memberCell, 'Member'],
+      [bookCell, 'Book'],
+      [dueCell, 'Due date'],
+      [(r) => `<span class="late">${r.days_late}</span>`, 'Days late'],
+      [(r) => rs(r.days_late * 2), 'Fine so far'],
+      [contactCell, 'Contact'],
+    ],
+    null,
+    'No overdue books.'
   );
   document.getElementById('issued').innerHTML = makeTable(
     open,
-    [['member', 'Member'], ['title', 'Book'], ['book_code', 'Book ID'], ['issue_date', 'Issued'], ['due_date', 'Due'], ['state', 'State']],
-    loanLinks
+    [
+      [memberCell, 'Member'],
+      [bookCell, 'Book'],
+      [dueCell, 'Due date'],
+      [(r) => statusBadge(r.days_late > 0 ? 'overdue' : 'issued'), 'Status'],
+      [contactCell, 'Contact'],
+    ],
+    null,
+    'No books are issued right now.'
   );
 }
 
 function showCounts(c) {
   document.getElementById('c_members').textContent = c.members;
   document.getElementById('c_books').textContent = c.books;
-  document.getElementById('c_out').textContent = c.copies_out + ' / ' + c.copies;
+  document.getElementById('c_out').textContent = c.copies_out;
+  document.getElementById('c_out_label').textContent = 'Copies issued (of ' + c.copies + ')';
   document.getElementById('c_overdue').textContent = c.overdue;
-  document.getElementById('c_fines').textContent = c.unpaid_fines + ' (Rs ' + c.unpaid_amount + ')';
+  document.getElementById('overdueBox').classList.toggle('alert', c.overdue > 0); // red when > 0
+  document.getElementById('c_fines').textContent = c.unpaid_fines;
+  document.getElementById('c_fines_label').textContent = 'Unpaid fines (' + rs(c.unpaid_amount) + ')';
+}
+
+function showLogs() {
+  document.getElementById('logs').innerHTML = makeTable(
+    logs,
+    [
+      [(r) => esc(shortTime(r.scanned_at)), 'Time'],
+      ['message', 'What happened'],
+      [(r) => actionBadge(r.action, r.message), 'Result'],
+    ],
+    null,
+    'No scans yet.'
+  );
 }
 
 async function poll() {
@@ -40,24 +74,34 @@ async function poll() {
     const countsText = JSON.stringify(data.counts);
     const changed = data.logs.length > 0 || countsText !== lastCounts;
 
-    if (data.logs.length > 0) {
+    if (data.logs.length > 0 || lastId === 0) {
       logs = data.logs.concat(logs).slice(0, 10); // newest first, keep 10
-      document.getElementById('logs').innerHTML = makeTable(logs, [
-        ['scanned_at', 'Time'], ['scanned_code', 'Card / Book ID'], ['device_id', 'Device'], ['action', 'Result'], ['message', 'Message'],
-      ]);
+      showLogs();
     }
     lastId = data.last_id;
     showCounts(data.counts);
     if (changed) await loadLists();
     lastCounts = countsText;
-
-    document.getElementById('status').textContent = 'Last update ' + new Date().toLocaleTimeString('en-IN');
-    document.getElementById('status').className = 'small';
+    lastOk = Date.now();
+    showStatus();
   } catch (err) {
-    document.getElementById('status').textContent = 'Server not reachable: ' + err.message;
-    document.getElementById('status').className = 'err';
+    showStatus(err.message);
+  }
+}
+
+// "Updated a few seconds ago", or a red warning when the server stops answering
+function showStatus(error) {
+  const el = document.getElementById('status');
+  const age = Math.round((Date.now() - lastOk) / 1000);
+  if (lastOk && age < 10) {
+    el.textContent = 'Updated a few seconds ago (refreshes every 2 s).';
+    el.className = 'small status';
+  } else {
+    el.textContent = lastOk ? `Not updated for ${age} s - is the server running?` : 'Server not reachable: ' + (error || '');
+    el.className = 'err status';
   }
 }
 
 poll();
 setInterval(poll, 2000);
+setInterval(showStatus, 1000);

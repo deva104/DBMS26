@@ -12,14 +12,19 @@ DBMS mini project for a college library.
 Features:
 - 7 related tables, PK / FK / UNIQUE / CHECK constraints, a generated column
 - full CRUD for members, books, copies, categories
-- scan desk: card tap (step 1) + Book ID (step 2) with **transactions** (issue / return / fine);
-  "Last 5 scans" of the phone is read from the database, so it survives a reload
+- **Issue / Return** page (phone first): pick *Issue a book* (step 1 card tap, step 2 Book ID
+  within 60 s, with a live countdown) or *Return a book* (Book ID only). Issue and return run as
+  **transactions** (fine added on a late return). "Recent scans on this device" is read from the
+  database (with member name / book title), so it survives a reload
 - one-box **search**: members by name / PRN / email / phone / dept / card UID; books by
   title / author / ISBN / publisher / category / Book ID (shows who holds that copy)
 - **contact borrowers**: Call, WhatsApp and Email links with a pre-filled reminder or overdue
   message on every overdue / issued book
 - 3 indexes with EXPLAIN before / after, 7 report queries
-- plain HTML pages: scan desk, dashboard (live, polls every 2 s), members, books, reports
+- plain HTML pages: Issue / Return, Dashboard (live, polls every 2 s), Members, Books, Reports;
+  one style.css, no framework, labelled forms, plain-English status badges, works on a phone
+
+Screenshots of every page (desktop and phone) are in [docs/screenshots/](docs/screenshots/).
 
 ![Architecture](docs/architecture.png)
 
@@ -34,24 +39,31 @@ db/indexes.sql       3 indexes, each with its reason
 db/queries.sql       the 7 report queries (also used by the website)
 db/outputs/          explain_before.txt, explain_after.txt, query_results.txt
 docs/                er-diagram.png, architecture.png + Mermaid sources (.mmd)
+docs/screenshots/    every page at desktop width, Issue / Return and Dashboard also on a phone
 scripts/             test-connection, run-sql, run-indexes, run-queries, test-scan, test-crud
 src/server.js        Express app (API + static website)
 src/db.js            mysql2 connection pool (SSL, IST time zone)
 src/helpers.js       validation, card UID / Book ID format, central error handler
 src/reports.js       reads db/queries.sql
-src/routes/*.js      categories, books, copies, members, scan, circulation, reports, activity
+src/routes/*.js      categories, books, copies, members, scan, scans, circulation, reports, activity
 public/              scan.html, dashboard.html, members.html, books.html, reports.html, style.css, js/
 ```
 
-## How the scan desk works
+## How the Issue / Return page works
 
-| what the librarian does | what the server does |
+Two big buttons at the top choose the mode (remembered on the phone): **Issue a book** or
+**Return a book**. The page sends the mode to the server, so a wrong button cannot do the wrong thing.
+
+| what the librarian does | what the server does (`POST /api/scan`) |
 |---|---|
-| **Step 1** - tap the member's card on the phone (or type the card UID) | card belongs to a member -> **member_ready** ("enter Book ID within 60 s") or **rejected** (blocked / unpaid fine / limit reached); unknown card -> "Unknown card ..." |
-| **Step 2** - type the 4-digit Book ID within 60 s | copy on the shelf + ready card on the same phone in the last 60 s -> **ISSUE** |
-| type a Book ID of a copy that is out (no card needed) | **RETURN**, with a fine if late |
-| type a Book ID with no card first | **INFO**: title, author, shelf, copies available |
-| type a Book ID that does not exist | "No book with ID 1234" |
+| **Issue, step 1** - tap the member's card on the phone (or type the card UID) | card belongs to a member -> **member_ready** (page shows name, PRN, books out "1 of 3", fines, "OK - can borrow") or **rejected** with the reason (blocked / unpaid fine / limit reached); unknown card -> "Unknown card ..." |
+| **Issue, step 2** - type the 4-digit Book ID within 60 s (countdown on screen) | `mode: 'issue'`: copy on the shelf + OK card on the same phone in the last 60 s -> **ISSUE** ("Issued: ... Due dd-mm-yyyy"). Copy already out -> refused "This book is already issued to Riya Naik. Use Return." No card in 60 s -> refused |
+| **Return** - type the Book ID (no card needed) | `mode: 'return'`: copy out -> **RETURN**, fine Rs 2 per late day. Copy on the shelf -> refused "This book is not issued." |
+| **Check a book** (bottom of the page) | read only `GET /api/copies/code/:code`: title, shelf, status, who has it. Nothing is logged or changed |
+| any Book ID that does not exist | "No book with ID 1234" |
+
+Without a `mode` (`'auto'`, used by the tests and older pages) the server decides by itself:
+copy out -> return, copy in + recent card -> issue, otherwise -> **INFO** (title, shelf, copies available).
 
 ## Run locally
 
@@ -71,7 +83,7 @@ Needs Node.js 20+ and an Aiven MySQL service (free plan).
 | `npm run db:indexes` | EXPLAIN before -> creates indexes -> EXPLAIN after (run right after db:setup) |
 | `npm run db:queries` | runs the 7 queries, saves `db/outputs/query_results.txt` |
 | `npm start` | starts the website on http://localhost:3000 |
-| `npm run test:scan` | end-to-end scan desk test against the real DB (38 checks) |
+| `npm run test:scan` | end-to-end Issue / Return test against the real DB, incl. issue / return modes (50 checks) |
 | `npm run test:crud` | smoke test of every API route, PRN rule, search, contact data (102 checks) |
 | `TEST_URL=https://lms-rfid.onrender.com npm run test:scan` | run a test suite against the deployed app instead (same DB) |
 
@@ -132,9 +144,9 @@ The other 16 members have fake UIDs `04:AA:00:01`-`04:AA:00:16`, which you can t
 | `GET/POST /api/copies`, `GET/PUT/DELETE /api/copies/:id` | copies CRUD by `book_code` (`?book_id=`); issued copies include the borrower |
 | `GET /api/copies/code/:code` | one copy by 4-digit Book ID, with borrower name, PRN, phone, email, due date |
 | `GET /api/copies/next-code` | next free 4-digit Book ID |
-| `GET /api/scans/recent?device_id=..&limit=5` | last scans of one phone (scan page history) |
+| `GET /api/scans/recent?device_id=..&limit=5` | last scans of one phone, with member name / book title (LEFT JOINs) |
 | `GET/POST /api/categories`, `GET/PUT/DELETE /api/categories/:id` | categories CRUD |
-| `POST /api/scan` `{uid, device_id}` or `{book_code, device_id}` | card tap or Book ID -> `{action, message, member?, book?, due_date?, fine?}` |
+| `POST /api/scan` `{uid, device_id}` or `{book_code, device_id, mode?}` | card tap or Book ID; `mode` = `issue` / `return` / `auto` (default) -> `{action, message, reason?, member?, book?, due_date?, fine?}` |
 | `GET /api/issues?status=open\|overdue\|all` | loans, with member PRN, phone and email (for contact links) |
 | `GET /api/fines?status=unpaid\|paid\|all`, `POST /api/fines/:id/pay` | fines |
 | `GET /api/reports`, `GET /api/reports/:name` | the 7 report queries |
@@ -221,7 +233,7 @@ Suggested split: **Student 1** schema + ER + constraints, **Student 2** indexes 
 | `issues(member_id, return_date)` | books a member holds now (runs on **every** issue) | ref on FK index, 4 rows -> ref on both columns, 2 rows, **"Using index" (covering)** |
 | `issues(return_date, due_date)` | overdue report, due-soon list | **ALL** (full scan, 20 rows) -> **range**, 4 rows |
 | `scan_logs(device_id, scanned_at)` | 60-second issue window (runs on **every** Book ID entered) | **ALL** 31 rows + filesort -> **range** 1 row, backward index scan, no filesort |
-| (same index) | "Last 5 scans" of one phone (`/api/scans/recent`) | **ref** on device_id, read backwards = newest first, no filesort |
+| (same index) | "Recent scans on this device" (`/api/scans/recent`) | **ref** on device_id, read backwards = newest first, no filesort |
 | (already there) UNIQUE `rfid_uid`, UNIQUE `book_code` | card tap lookup / Book ID lookup | **const**, 1 row: UNIQUE already creates an index |
 
 Why `(return_date, due_date)` and not just `due_date`: every **old returned** loan also
@@ -274,14 +286,20 @@ WHERE b.title LIKE ? OR b.author LIKE ? OR REPLACE(b.isbn, '-', '') LIKE ?   -- 
 
 ```
 phone: card tap (Web NFC event.serialNumber)  or  typed 4-digit Book ID
-  -> POST /api/scan {uid, device_id}  or  {book_code, device_id}
-  -> validate: uid = hex bytes, book_code = exactly 4 digits (else 400, nothing logged)
+  -> POST /api/scan {uid, device_id}  or  {book_code, device_id, mode}
+  -> validate: uid = hex bytes, book_code = exactly 4 digits,
+               mode = issue / return / auto (else 400, nothing logged)
   -> 1. INSERT INTO scan_logs (scanned_code, device_id)   -- always logged first
   -> 2. card UID?  member found -> rules OK? member_ready / rejected
                    not found    -> "Unknown card ..."
-       Book ID?    copy 'issued'   -> RETURN transaction
-                   copy on shelf   -> member_ready card on SAME device in last 60 s
-                                      (read from scan_logs)? yes -> ISSUE, no -> INFO
+       Book ID?    copy 'issued'   -> mode issue: refused "already issued to <name>. Use Return."
+                                      otherwise: RETURN transaction
+                   copy on shelf   -> mode return: refused "This book is not issued."
+                                      otherwise: member_ready card on SAME device in last 60 s
+                                      (read from scan_logs)? yes -> ISSUE
+                                      no -> mode issue: refused "Scan the member card first"
+                                            mode auto:  INFO
+                   copy 'lost'     -> refused (issue / return) or INFO (auto)
                    no such copy    -> "No book with ID ...."
   -> 3. UPDATE scan_logs SET scan_type, action, message   -- result saved on the same row
   -> JSON {action, message, member?, book?, due_date?, fine?}
@@ -344,6 +362,14 @@ limit at the same time. *Durable*, after COMMIT, InnoDB keeps it even if the ser
   row carries the borrower's phone and email. The page builds plain links: `tel:+91...`,
   `https://wa.me/91...?text=...` and `mailto:...?subject=...&body=...` with the due date, days
   late and fine so far (days late x Rs 2) already written into the message.
-- **Why is "Last 5 scans" read from the database?** It used to be kept only in the page's
-  memory, so a reload (or Android discarding the tab) emptied it even though the scans were
-  saved. Now `GET /api/scans/recent` reads this phone's rows from scan_logs.
+- **Why is "Recent scans on this device" read from the database?** It used to be kept only in
+  the page's memory, so a reload (or Android discarding the tab) emptied it even though the scans
+  were saved. Now `GET /api/scans/recent` reads this phone's rows from scan_logs. Two LEFT JOINs
+  (members ON rfid_uid, book_copies ON book_code, then books) turn the raw code into the
+  member's name or the book title; an unknown card / Book ID simply gives NULL.
+- **Why separate Issue and Return buttons if the server can decide by itself?** The librarian
+  says what they mean. In issue mode a copy that is already out is refused ("Use Return")
+  instead of being returned by mistake, and in return mode a copy on the shelf is refused
+  ("This book is not issued."). Both refusals change nothing in the database; they are only logged.
+- **Is the 60 s countdown on the page the real rule?** No, it only shows it. The server checks
+  the card tap time in scan_logs, so a slow phone or a changed clock cannot extend the window.

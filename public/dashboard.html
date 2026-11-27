@@ -7,37 +7,42 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="nav">
-  <b>Library RFID</b>
-  <a href="scan.html">Scan</a>
+<nav class="nav"><div class="nav-in">
+  <span class="brand">Library RFID</span>
+  <a href="scan.html">Issue / Return</a>
   <a href="dashboard.html" class="here">Dashboard</a>
   <a href="members.html">Members</a>
   <a href="books.html">Books</a>
   <a href="reports.html">Reports</a>
-</div>
+</div></nav>
 
 <main>
-  <h2>Librarian dashboard</h2>
-  <p class="small">Updates every 2 seconds. <span id="status"></span></p>
+  <h1>Dashboard</h1>
+  <p class="lead">What is happening in the library right now.</p>
+  <p id="status" class="small status">Loading...</p>
 
-  <table class="counts">
-    <tr>
-      <td><b id="c_members">-</b>members</td>
-      <td><b id="c_books">-</b>books (titles)</td>
-      <td><b id="c_out">-</b>copies out</td>
-      <td><b id="c_overdue">-</b>overdue</td>
-      <td><b id="c_fines">-</b>unpaid fines</td>
-    </tr>
-  </table>
+  <div class="stats">
+    <div class="stat"><b id="c_members">-</b><span>Members</span></div>
+    <div class="stat"><b id="c_books">-</b><span>Books (titles)</span></div>
+    <div class="stat"><b id="c_out">-</b><span id="c_out_label">Copies issued</span></div>
+    <div class="stat" id="overdueBox"><b id="c_overdue">-</b><span>Overdue</span></div>
+    <div class="stat"><b id="c_fines">-</b><span id="c_fines_label">Unpaid fines</span></div>
+  </div>
 
-  <h3>Recent scans</h3>
-  <div id="logs"></div>
+  <section class="card">
+    <h2>Overdue books</h2>
+    <div id="overdue"><p class="empty">Loading...</p></div>
+  </section>
 
-  <h3>Overdue books</h3>
-  <div id="overdue"></div>
+  <section class="card">
+    <h2>Currently issued</h2>
+    <div id="issued"><p class="empty">Loading...</p></div>
+  </section>
 
-  <h3>Currently issued</h3>
-  <div id="issued"></div>
+  <section class="card">
+    <h2>Recent activity</h2>
+    <div id="logs"><p class="empty">Loading...</p></div>
+  </section>
 </main>
 
 <script src="js/common.js"></script>
