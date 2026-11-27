@@ -1,5 +1,8 @@
 -- =====================================================================
 -- schema.sql  -  Library Management System with RFID
+-- RFID is used for MEMBER CARDS only (NTAG213, read by the phone's NFC).
+-- Books carry no tag: each copy has a typed 4-digit Book ID (book_code),
+-- like the accession number written inside the cover.
 -- 7 tables, all InnoDB, every table has a PRIMARY KEY (Aiven requires it).
 -- Safe to re-run: drops the tables first (children before parents,
 -- because a parent table cannot be dropped while a foreign key points to it).
@@ -39,17 +42,17 @@ CREATE TABLE books (
 ) ENGINE = InnoDB;
 
 -- ---------------------------------------------------------------------
--- 3. book_copies : one row per PHYSICAL copy, each with its own RFID tag
+-- 3. book_copies : one row per PHYSICAL copy, each with its own Book ID
 -- ---------------------------------------------------------------------
 CREATE TABLE book_copies (
   copy_id        INT AUTO_INCREMENT PRIMARY KEY,
   book_id        INT NOT NULL,
-  rfid_tag       VARCHAR(32) NOT NULL UNIQUE,  -- NTAG213 UID, e.g. 04:BB:00:01
+  book_code      CHAR(4) NOT NULL UNIQUE,      -- 4-digit Book ID written inside the cover, e.g. 1001
   shelf_location VARCHAR(20),
   status         ENUM('available', 'issued', 'lost') NOT NULL DEFAULT 'available',
   added_on       DATE NOT NULL DEFAULT (CURRENT_DATE),
-  -- tag must be upper-case hex pairs separated by ':' (same format the app sends)
-  CONSTRAINT chk_copies_tag CHECK (REGEXP_LIKE(rfid_tag, '^[0-9A-F]{2}(:[0-9A-F]{2})+$', 'c')),
+  -- Book ID must be exactly 4 digits (the librarian types it on the scan page)
+  CONSTRAINT chk_copies_code CHECK (book_code REGEXP '^[0-9]{4}$'),
   CONSTRAINT fk_copies_book FOREIGN KEY (book_id)
     REFERENCES books (book_id) ON DELETE RESTRICT
 ) ENGINE = InnoDB;
@@ -65,7 +68,7 @@ CREATE TABLE members (
   phone       VARCHAR(10),
   department  VARCHAR(10)  NOT NULL,
   member_type ENUM('student', 'faculty') NOT NULL DEFAULT 'student',
-  rfid_uid    VARCHAR(32) UNIQUE,             -- library card tag; NULL = card not given yet
+  rfid_uid    VARCHAR(32) UNIQUE,             -- NTAG213 library card UID; NULL = no card yet
   max_books   TINYINT NOT NULL DEFAULT 3,     -- student 3, faculty 5
   status      ENUM('active', 'blocked') NOT NULL DEFAULT 'active',
   joined_on   DATE NOT NULL DEFAULT (CURRENT_DATE),
@@ -116,14 +119,16 @@ CREATE TABLE fines (
 ) ENGINE = InnoDB;
 
 -- ---------------------------------------------------------------------
--- 7. scan_logs : every RFID scan, even unknown tags. No foreign key on uid
---    on purpose - an unregistered tag must still be logged.
---    The 60-second "member then book" issue window is read from this table.
+-- 7. scan_logs : every scan at the desk - a member card tap OR a typed Book ID.
+--    scanned_code holds a card UID (scan_type 'member') or a 4-digit Book ID
+--    (scan_type 'book'); 'unknown' = matched nothing. No foreign key on purpose:
+--    an unknown card or a mistyped Book ID must still be logged.
+--    The 60-second "card then Book ID" issue window is read from this table.
 -- ---------------------------------------------------------------------
 CREATE TABLE scan_logs (
-  log_id     INT AUTO_INCREMENT PRIMARY KEY,
-  uid        VARCHAR(32) NOT NULL,
-  device_id  VARCHAR(40) NOT NULL,            -- which phone / desk did the scan
+  log_id       INT AUTO_INCREMENT PRIMARY KEY,
+  scanned_code VARCHAR(32) NOT NULL,          -- card UID like 04:04:4A:E2:1C:15:91, or Book ID like 1001
+  device_id    VARCHAR(40) NOT NULL,          -- which phone / desk did the scan
   scan_type  ENUM('member', 'book', 'unknown') NOT NULL DEFAULT 'unknown',
   action     VARCHAR(20) NOT NULL DEFAULT 'pending',
   message    VARCHAR(255),

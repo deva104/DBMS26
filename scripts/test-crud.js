@@ -5,11 +5,11 @@
 const { pool } = require('../src/db');
 const { startServer, stopServer, api, check, summary } = require('./test-utils');
 
-const tag = 'C0:FF:EE:01'; // test copy tag
+const code = '9991'; // test copy Book ID (test Book IDs are 9990-9999)
 const uid = 'C0:FF:EE:02'; // test member card
 
 async function cleanup() {
-  await pool.query('DELETE FROM book_copies WHERE rfid_tag = ?', [tag]);
+  await pool.query("DELETE FROM book_copies WHERE book_code BETWEEN '9990' AND '9999'");
   await pool.query("DELETE FROM members WHERE prn = 'TEST-CRUD-1'");
   await pool.query("DELETE FROM books WHERE isbn = 'TEST-ISBN-0001'");
   await pool.query("DELETE FROM categories WHERE name LIKE 'TEST Category%'");
@@ -71,23 +71,33 @@ async function main() {
 
   // ---------------- copies ----------------
   console.log('\nCopies');
-  r = await api('POST', '/api/copies', { book_id: bookId, rfid_tag: 'c0ffee01', shelf_location: 'T-1' });
-  check('POST create -> 201, tag normalised to C0:FF:EE:01', is(r, 201) && r.body.rfid_tag === tag, show(r));
+  r = await api('GET', '/api/copies/next-code');
+  check('GET next-code -> next free 4-digit Book ID (1026 after seed)', is(r, 200) && /^[0-9]{4}$/.test(r.body.next_code), show(r));
+  r = await api('POST', '/api/copies', { book_id: bookId, book_code: code, shelf_location: 'T-1' });
+  check('POST create with Book ID 9991 -> 201', is(r, 201) && r.body.book_code === code, show(r));
   const copyId = r.body.copy_id;
+  r = await api('GET', '/api/copies/next-code');
+  check('GET next-code after 9991 exists -> 9992', is(r, 200) && r.body.next_code === '9992', show(r));
+  r = await api('POST', '/api/copies', { book_id: bookId, book_code: '1001' });
+  check('POST duplicate Book ID 1001 -> 409 friendly message', is(r, 409) && /Book ID 1001 is already used/.test(r.body.error), show(r));
+  r = await api('POST', '/api/copies', { book_id: bookId, book_code: '12' });
+  check('POST Book ID with 2 digits -> 400', is(r, 400) && /4 digits/.test(r.body.error), show(r));
+  r = await api('POST', '/api/copies', { book_id: bookId, book_code: 'ab12' });
+  check('POST Book ID with letters -> 400', is(r, 400), show(r));
+  r = await api('POST', '/api/copies', { book_id: bookId });
+  check('POST without Book ID -> 400', is(r, 400), show(r));
   r = await api('GET', `/api/copies?book_id=${bookId}`);
   check('GET list ?book_id=', is(r, 200) && r.body.length === 1, show(r));
   r = await api('GET', '/api/copies');
   check('GET list (all, 25 seeded)', is(r, 200) && r.body.length >= 26, show(r));
   r = await api('GET', `/api/copies/${copyId}`);
   check('GET one', is(r, 200) && r.body.title === 'TEST Book 2nd Ed.', show(r));
-  r = await api('PUT', `/api/copies/${copyId}`, { book_id: bookId, rfid_tag: tag, shelf_location: 'T-2', status: 'lost' });
-  check('PUT update (shelf + lost)', is(r, 200) && r.body.status === 'lost' && r.body.shelf_location === 'T-2', show(r));
-  r = await api('POST', '/api/copies', { book_id: bookId, rfid_tag: tag });
-  check('POST duplicate tag -> 409', is(r, 409), show(r));
-  r = await api('POST', '/api/copies', { book_id: bookId, rfid_tag: '04:AA:00:01' });
-  check('POST tag already used by a member card -> 409', is(r, 409) && /member card/.test(r.body.error), show(r));
-  r = await api('PUT', '/api/copies/1', { book_id: 1, rfid_tag: '04:BB:00:01', shelf_location: 'CS-1A', status: 'available' });
-  check('PUT issued copy to available -> 409 (must scan to return)', is(r, 409), show(r));
+  r = await api('PUT', `/api/copies/${copyId}`, { book_id: bookId, book_code: '9992', shelf_location: 'T-2', status: 'lost' });
+  check('PUT update (new Book ID 9992, shelf, lost)', is(r, 200) && r.body.status === 'lost' && r.body.book_code === '9992', show(r));
+  r = await api('PUT', `/api/copies/${copyId}`, { book_id: bookId, book_code: '1002', shelf_location: 'T-2', status: 'lost' });
+  check('PUT to a Book ID another copy has -> 409', is(r, 409) && /already used/.test(r.body.error), show(r));
+  r = await api('PUT', '/api/copies/1', { book_id: 1, book_code: '1001', shelf_location: 'CS-1A', status: 'available' });
+  check('PUT issued copy to available -> 409 (must return at scan desk)', is(r, 409), show(r));
   r = await api('DELETE', '/api/copies/1');
   check('DELETE copy with loan history -> 409 friendly message', is(r, 409) && /loan history/.test(r.body.error), show(r));
   r = await api('DELETE', `/api/copies/${copyId}`);
@@ -120,6 +130,8 @@ async function main() {
   check('POST bad department -> 400 (CHECK constraint)', is(r, 400) && /department/.test(r.body.error), show(r));
   r = await api('POST', '/api/members', { ...mem, prn: 'TEST-CRUD-2', rfid_uid: null });
   check('POST duplicate email -> 409', is(r, 409) && /email/.test(r.body.error), show(r));
+  r = await api('POST', '/api/members', { ...mem, prn: 'TEST-CRUD-2', email: 'v@college.edu.in', rfid_uid: '04:04:4a:e2:1c:15:91' });
+  check('POST card UID already given to Riya -> 409 friendly message', is(r, 409) && /Card UID .* already given/.test(r.body.error), show(r));
   r = await api('POST', '/api/members', { ...mem, prn: 'TEST-CRUD-2', email: 'z@college.edu.in', member_type: 'alien', rfid_uid: null });
   check('POST bad member_type -> 400', is(r, 400), show(r));
   r = await api('DELETE', '/api/members/1');
@@ -132,7 +144,7 @@ async function main() {
   // ---------------- issues & fines ----------------
   console.log('\nIssues and fines');
   r = await api('GET', '/api/issues?status=open');
-  check('GET /api/issues?status=open', is(r, 200) && r.body.every((i) => i.return_date === null), show(r));
+  check('GET /api/issues?status=open (rows carry the Book ID)', is(r, 200) && r.body.every((i) => i.return_date === null && /^[0-9]{4}$/.test(i.book_code)), show(r));
   r = await api('GET', '/api/issues?status=overdue');
   check('GET /api/issues?status=overdue (all overdue)', is(r, 200) && r.body.length > 0 && r.body.every((i) => i.state === 'overdue'), show(r));
   r = await api('GET', '/api/issues?status=all');

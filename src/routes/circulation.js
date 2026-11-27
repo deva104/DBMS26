@@ -18,7 +18,7 @@ router.get('/issues', async (req, res) => {
   const order = status === 'all' ? 'i.issue_date DESC' : 'i.due_date';
 
   const [rows] = await pool.execute(
-    `SELECT i.issue_id, i.copy_id, c.rfid_tag, b.title,
+    `SELECT i.issue_id, i.copy_id, c.book_code, b.title,
             i.member_id, m.name AS member, m.department,
             i.issue_date, i.due_date, i.return_date,
             CASE WHEN i.return_date IS NOT NULL THEN 'returned'

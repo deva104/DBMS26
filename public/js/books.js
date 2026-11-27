@@ -71,10 +71,10 @@ async function showCopies(bookId) {
   document.getElementById('copiesTitle').textContent = 'Copies of "' + currentBook.title + '"';
   document.getElementById('copies').innerHTML = makeTable(
     copies,
-    [['copy_id', 'Copy'], ['rfid_tag', 'RFID tag'], ['shelf_location', 'Shelf'], ['status', 'Status'], ['added_on', 'Added']],
+    [['book_code', 'Book ID'], ['shelf_location', 'Shelf'], ['status', 'Status'], ['added_on', 'Added']],
     (c) => `<button onclick="editCopy(${c.copy_id})">Edit</button> <button onclick="deleteCopy(${c.copy_id})">Delete</button>`
   );
-  clearCopyForm();
+  await clearCopyForm();
   document.getElementById('copiesSection').scrollIntoView();
 }
 
@@ -89,23 +89,31 @@ copyForm.addEventListener('submit', async (e) => {
     else await api('/api/copies', { method: 'POST', body: data });
     await showCopies(currentBook.book_id);
     await loadBooks();
-    say(document.getElementById('copyMsg'), id ? 'Copy updated.' : 'Copy added.');
+    say(document.getElementById('copyMsg'), (id ? 'Copy updated' : 'Copy added') + ' (Book ID ' + data.book_code + ').');
   } catch (err) {
     say(document.getElementById('copyMsg'), err.message, true);
   }
 });
 
-function clearCopyForm() {
+// Empty "Add copy" form, with the next free Book ID already filled in.
+async function clearCopyForm() {
   copyForm.reset();
   copyForm.elements.copy_id.value = '';
   document.getElementById('copyFormTitle').textContent = 'Add copy';
   document.getElementById('copyMsg').textContent = '';
+  try {
+    const r = await api('/api/copies/next-code');
+    copyForm.elements.book_code.value = r.next_code;
+  } catch (err) {
+    // leave it empty; the librarian can type one
+  }
 }
 document.getElementById('copyClear').addEventListener('click', clearCopyForm);
 
 function editCopy(id) {
-  fillForm(copyForm, copies.find((c) => c.copy_id === id));
-  document.getElementById('copyFormTitle').textContent = 'Edit copy #' + id;
+  const copy = copies.find((c) => c.copy_id === id);
+  fillForm(copyForm, copy);
+  document.getElementById('copyFormTitle').textContent = 'Edit copy with Book ID ' + copy.book_code;
 }
 
 async function deleteCopy(id) {

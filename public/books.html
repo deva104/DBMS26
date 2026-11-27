@@ -47,7 +47,8 @@
     <form id="copyForm" class="box">
       <b id="copyFormTitle">Add copy</b><br>
       <input type="hidden" name="copy_id">
-      <label>RFID tag <input name="rfid_tag" size="16" placeholder="04:BB:00:26" required></label>
+      <label>Book ID <input name="book_code" inputmode="numeric" maxlength="4" pattern="[0-9]{4}"
+             title="exactly 4 digits" size="6" required></label>
       <label>Shelf <input name="shelf_location" size="8"></label>
       <label>Status
         <select name="status"><option>available</option><option>lost</option><option>issued</option></select>

@@ -10,7 +10,7 @@ router.get('/', async (req, res) => {
 
   // newest scans after the last one the dashboard has already seen
   const [logs] = await pool.execute(
-    `SELECT log_id, uid, device_id, scan_type, action, message, scanned_at
+    `SELECT log_id, scanned_code, device_id, scan_type, action, message, scanned_at
      FROM scan_logs
      WHERE log_id > ?
      ORDER BY log_id DESC

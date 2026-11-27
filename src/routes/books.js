@@ -45,7 +45,7 @@ router.get('/:id', async (req, res) => {
   );
   if (books.length === 0) throw httpError(404, 'Book not found');
   const [copies] = await pool.execute(
-    'SELECT copy_id, rfid_tag, shelf_location, status, added_on FROM book_copies WHERE book_id = ? ORDER BY copy_id',
+    'SELECT copy_id, book_code, shelf_location, status, added_on FROM book_copies WHERE book_id = ? ORDER BY book_code',
     [id]
   );
   res.json({ ...books[0], copies });

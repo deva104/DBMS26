@@ -1,14 +1,18 @@
 # Library Management System with RFID
 
-DBMS mini project. A college library where **member cards and book copies carry
-NTAG213 RFID tags**. An Android phone running Chrome reads a tag with **Web NFC**
-and sends its UID to a **Node.js + Express** backend. The backend issues books,
-takes returns and charges fines in a **MySQL 8** database hosted on **Aiven**.
-Until the tags arrive, every scan also works by typing the UID.
+DBMS mini project for a college library.
 
+- **Members carry an NTAG213 RFID card.** The librarian's Android phone reads the card's UID
+  with Chrome **Web NFC**.
+- **Books have no sticker.** Every physical copy has a **4-digit Book ID** written inside
+  the cover, like a library accession number (`1001`, `1002`, ...). The librarian types it.
+- A **Node.js + Express** backend issues books, takes returns and charges fines in a
+  **MySQL 8** database on **Aiven**. The site is live at https://lms-rfid.onrender.com.
+
+Features:
 - 7 related tables, PK / FK / UNIQUE / CHECK constraints, a generated column
 - full CRUD for members, books, copies, categories
-- RFID scan flow with **transactions** (issue / return / fine)
+- scan desk: card tap (step 1) + Book ID (step 2) with **transactions** (issue / return / fine)
 - 3 indexes with EXPLAIN before / after, 7 report queries
 - plain HTML pages: scan desk, dashboard (live, polls every 2 s), members, books, reports
 
@@ -20,7 +24,7 @@ Until the tags arrive, every scan also works by typing the UID.
 
 ```
 db/schema.sql        7 tables (drops and re-creates them)
-db/seed.sql          sample data (dates relative to today)
+db/seed.sql          sample data (dates relative to today), 2 real card UIDs
 db/indexes.sql       3 indexes, each with its reason
 db/queries.sql       the 7 report queries (also used by the website)
 db/outputs/          explain_before.txt, explain_after.txt, query_results.txt
@@ -28,11 +32,21 @@ docs/                er-diagram.png, architecture.png + Mermaid sources (.mmd)
 scripts/             test-connection, run-sql, run-indexes, run-queries, test-scan, test-crud
 src/server.js        Express app (API + static website)
 src/db.js            mysql2 connection pool (SSL, IST time zone)
-src/helpers.js       validation, UID format, central error handler
+src/helpers.js       validation, card UID / Book ID format, central error handler
 src/reports.js       reads db/queries.sql
 src/routes/*.js      categories, books, copies, members, scan, circulation, reports, activity
 public/              scan.html, dashboard.html, members.html, books.html, reports.html, style.css, js/
 ```
+
+## How the scan desk works
+
+| what the librarian does | what the server does |
+|---|---|
+| **Step 1** - tap the member's card on the phone (or type the card UID) | card belongs to a member -> **member_ready** ("enter Book ID within 60 s") or **rejected** (blocked / unpaid fine / limit reached); unknown card -> "Unknown card ..." |
+| **Step 2** - type the 4-digit Book ID within 60 s | copy on the shelf + ready card on the same phone in the last 60 s -> **ISSUE** |
+| type a Book ID of a copy that is out (no card needed) | **RETURN**, with a fine if late |
+| type a Book ID with no card first | **INFO**: title, author, shelf, copies available |
+| type a Book ID that does not exist | "No book with ID 1234" |
 
 ## Run locally
 
@@ -41,6 +55,7 @@ Needs Node.js 20+ and an Aiven MySQL service (free plan).
 1. `npm install`
 2. Copy `.env.example` to `.env` and fill in `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`
    from Aiven (Service -> Overview -> Connection information). Keep `DB_NAME=library_db`.
+   Put real values only in `.env`, never in `.env.example` (that file is committed).
 3. Download the Aiven **CA certificate** and save it as `ca.pem` in the project folder.
 4. Run:
 
@@ -51,11 +66,11 @@ Needs Node.js 20+ and an Aiven MySQL service (free plan).
 | `npm run db:indexes` | EXPLAIN before -> creates indexes -> EXPLAIN after (run right after db:setup) |
 | `npm run db:queries` | runs the 7 queries, saves `db/outputs/query_results.txt` |
 | `npm start` | starts the website on http://localhost:3000 |
-| `npm run test:scan` | end-to-end RFID flow test against the real DB (25 checks) |
-| `npm run test:crud` | smoke test of every API route (65 checks) |
+| `npm run test:scan` | end-to-end scan desk test against the real DB (34 checks) |
+| `npm run test:crud` | smoke test of every API route (71 checks) |
 | `TEST_URL=https://lms-rfid.onrender.com npm run test:scan` | run a test suite against the deployed app instead (same DB) |
 
-The two test scripts create their own `TEST` rows and delete them at the end.
+The two test scripts create their own `TEST` rows (test Book IDs 9990-9999) and delete them at the end.
 
 > Aiven runs MySQL with `sql_mode = ANSI`: text values must use **'single quotes'**
 > (double quotes mean a column name). All SQL in this project follows that.
@@ -68,49 +83,40 @@ The two test scripts create their own `TEST` rows and delete them at the end.
 4. Environment variables: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME=library_db`,
    and `DB_CA` = the whole text of `ca.pem` (from `-----BEGIN CERTIFICATE-----` to
    `-----END CERTIFICATE-----`). The app uses `DB_CA` when it is set, otherwise `./ca.pem`.
-   (`PORT` is set by Render automatically.)
-5. Deploy, then open `https://<your-app>.onrender.com/api/health` -> `{"ok":true,...}`.
+5. Every push to `main` redeploys automatically. Check `https://<your-app>.onrender.com/api/health`.
 
 A free Render service sleeps after ~15 minutes without visitors; the first request
 after that takes about a minute. Open `/api/health` a minute before a demo.
 
-## Replacing the demo UIDs with real tags
+## Member cards (the RFID part)
 
-The seed has fake UIDs (`04:AA:00:xx` member cards, `04:BB:00:xx` book tags).
-Two members and four copies are marked **DEMO** in `db/seed.sql` for your real tags:
+Two real NTAG213 cards are in the seed:
 
-| row | name | demo UID |
-|---|---|---|
-| member 17 | Riya Naik (student) | 04:AA:00:17 |
-| member 18 | Prof. Vikram Bhide (faculty) | 04:AA:00:18 |
-| copy 22 | Design of Steel Structures | 04:BB:00:22 |
-| copy 23 | Higher Engineering Mathematics | 04:BB:00:23 |
-| copy 24 | Advanced Engineering Mathematics | 04:BB:00:24 |
-| copy 25 | Engineering Physics | 04:BB:00:25 |
+| member | card UID |
+|---|---|
+| 17 Riya Naik (IT student) | `04:04:4A:E2:1C:15:91` |
+| 18 Sahil Bhide (ENTC student) | `04:F8:2F:E2:1C:15:90` |
 
-**1. Find a tag's UID.** Open the scan page on the phone, tap *Start NFC scan*, hold the
-new tag to the phone. It shows `Unregistered tag 04:5A:3B:...`. Unknown tags are also
-saved in scan_logs:
+The other 16 members have fake UIDs `04:AA:00:01`-`04:AA:00:16`, which you can type in step 1.
 
-```sql
-SELECT uid, scanned_at FROM scan_logs
-WHERE action = 'unregistered' ORDER BY log_id DESC LIMIT 6;
-```
+**Giving a new card to a member**
 
-**2. Store it** (upper-case hex with colons; a CHECK constraint rejects other formats):
+1. On the phone, open the scan page, tap *Start NFC scan*, hold the new card to the phone.
+   It shows `Unknown card 04:..:..`; the UID is also saved in scan_logs:
+   ```sql
+   SELECT scanned_code, scanned_at FROM scan_logs
+   WHERE action = 'unregistered' AND scan_type = 'unknown'
+   ORDER BY log_id DESC LIMIT 5;
+   ```
+2. Store it on the member: **Members -> Edit -> Card UID** (any case / with or without colons),
+   or in SQL (upper-case hex with colons; a CHECK constraint rejects other formats):
+   ```sql
+   UPDATE members SET rfid_uid = '04:5A:3B:C2:91:6E:80' WHERE member_id = 5;
+   ```
+3. To use it permanently after `npm run db:setup`, also put it in `db/seed.sql`.
 
-```sql
-UPDATE members     SET rfid_uid = '04:5A:3B:C2:91:6E:80' WHERE member_id = 17;
-UPDATE members     SET rfid_uid = '04:7F:12:AA:03:5D:81' WHERE member_id = 18;
-UPDATE book_copies SET rfid_tag = '04:11:22:33:44:55:66' WHERE copy_id = 22;
-UPDATE book_copies SET rfid_tag = '04:11:22:33:44:55:67' WHERE copy_id = 23;
-UPDATE book_copies SET rfid_tag = '04:11:22:33:44:55:68' WHERE copy_id = 24;
-UPDATE book_copies SET rfid_tag = '04:11:22:33:44:55:69' WHERE copy_id = 25;
-```
-
-Or use the website: Members -> Edit -> *Card UID*, Books -> Copies -> Edit -> *RFID tag*
-(lower case or no colons is fine there; the server converts it).
-`npm run db:setup` puts the demo UIDs back, so also edit `db/seed.sql` if you re-seed.
+**New book copy**: Books -> *Copies* -> the Add copy form already holds the next free Book ID
+(`GET /api/copies/next-code`). Write that number inside the cover.
 
 ## API
 
@@ -118,17 +124,18 @@ Or use the website: Members -> Edit -> *Card UID*, Books -> Copies -> Edit -> *R
 |---|---|
 | `GET/POST /api/members`, `GET/PUT/DELETE /api/members/:id` | members CRUD (`?q=` search) |
 | `GET/POST /api/books`, `GET/PUT/DELETE /api/books/:id` | books CRUD (`?q=` search) |
-| `GET/POST /api/copies`, `GET/PUT/DELETE /api/copies/:id` | copies CRUD (`?book_id=`) |
+| `GET/POST /api/copies`, `GET/PUT/DELETE /api/copies/:id` | copies CRUD by `book_code` (`?book_id=`) |
+| `GET /api/copies/next-code` | next free 4-digit Book ID |
 | `GET/POST /api/categories`, `GET/PUT/DELETE /api/categories/:id` | categories CRUD |
-| `POST /api/scan` `{uid, device_id}` | RFID scan -> `{action, message, member?, book?, due_date?, fine?}` |
+| `POST /api/scan` `{uid, device_id}` or `{book_code, device_id}` | card tap or Book ID -> `{action, message, member?, book?, due_date?, fine?}` |
 | `GET /api/issues?status=open\|overdue\|all` | loans |
 | `GET /api/fines?status=unpaid\|paid\|all`, `POST /api/fines/:id/pay` | fines |
 | `GET /api/reports`, `GET /api/reports/:name` | the 7 report queries |
 | `GET /api/activity?since=<log_id>` | new scans + dashboard counts (polling) |
 | `GET /api/health` | server + database check |
 
-Errors always come back as `{ "error": "..." }`, e.g. deleting a member with loan
-history gives *409 "This member has loan history, so they cannot be deleted. Block them instead."*
+Errors always come back as `{ "error": "..." }`, e.g. *409 "Book ID 1002 is already used by
+another copy"* or *409 "This member has loan history, so they cannot be deleted. Block them instead."*
 
 ---
 
@@ -136,6 +143,19 @@ history gives *409 "This member has loan history, so they cannot be deleted. Blo
 
 Suggested split: **Student 1** schema + ER + constraints, **Student 2** indexes + 7 queries,
 **Student 3** scan flow + transactions + API.
+
+## 0. Why RFID cards for members but typed Book IDs for books?
+
+- **Identity must be safe and fast; that is the card.** The card says *who* is borrowing, so
+  it is the security-relevant part. A tap cannot be mistyped, and you cannot borrow on someone
+  else's account without their card.
+- **Cost and effort: one card per member versus one sticker per copy.** A library has far more
+  copies than members, and every new copy would need a tag. A 4-digit number written inside
+  the cover is free. It is the same idea as a library **accession number**.
+- **Typing errors are handled by the database**: `CHECK (book_code REGEXP '^[0-9]{4}$')`,
+  `UNIQUE (book_code)`, and a clear "No book with ID 1234" message for a wrong number.
+- Both are looked up through a **UNIQUE index** (`rfid_uid`, `book_code`), so either lookup
+  reads exactly one row.
 
 ## 1. Schema (7 tables)
 
@@ -145,28 +165,29 @@ Suggested split: **Student 1** schema + ER + constraints, **Student 2** indexes 
 |---|---|---|
 | categories | a subject | `name` UNIQUE |
 | books | a **title** | `isbn` UNIQUE, FK category |
-| book_copies | a **physical copy** with its own RFID tag | `rfid_tag` UNIQUE, `status` ENUM, FK book |
-| members | a student / faculty | `prn`, `email`, `rfid_uid` UNIQUE; `max_books` 3 / 5 |
+| book_copies | a **physical copy** | `book_code` CHAR(4) UNIQUE + CHECK 4 digits, `status` ENUM, FK book |
+| members | a student / faculty | `prn`, `email`, `rfid_uid` (card) UNIQUE; `max_books` 3 / 5 |
 | issues | one **loan** | FK copy + FK member; `return_date NULL` = still out |
 | fines | a fine for one late loan | `issue_id` UNIQUE -> at most one fine per loan |
-| scan_logs | every scan | **no FK on purpose**: unknown tags must be logged too |
+| scan_logs | every card tap / Book ID entered | `scanned_code` = card UID or Book ID; **no FK on purpose** (unknown ones are logged too) |
 
 - **Relationships**: category 1-N books, book 1-N copies, copy 1-N issues, member 1-N issues,
   issue 1-0..1 fine. `issues` is the link (associative) table between members and copies.
 - **Why books and book_copies are separate**: title, author and ISBN are stored once (no
-  repetition for 3 copies). Each copy has its own tag, shelf and status. This is normalisation.
+  repetition for 3 copies). Each copy has its own Book ID, shelf and status. This is normalisation.
 - **3NF**: every column depends only on its table's key. Example: `fines` has no
   `member_id` because the member comes from `issues`. Storing it twice could disagree.
 - **ON DELETE RESTRICT**: a member, copy, book or category that has history cannot be
   deleted (history must not vanish). The API turns that MySQL error into a friendly message.
-- **CHECK constraints**: phone is 10 digits starting 6-9, department is one of 5, email
-  contains @, UID format, pub_year range, `max_books` 1-10, `due_date > issue date`,
-  `return_date >= issue_date`, `amount > 0`, paid fine must have `paid_on`.
+- **CHECK constraints**: Book ID is 4 digits, card UID is upper-case hex with colons, phone is
+  10 digits starting 6-9, department is one of 5, email contains @, pub_year range,
+  `max_books` 1-10, `due_date > issue date`, `return_date >= issue_date`, `amount > 0`, a paid
+  fine must have `paid_on`.
 - **Generated column** `issues.open_copy_id = IF(return_date IS NULL, copy_id, NULL)` with
   UNIQUE: a copy can never have two open loans. UNIQUE allows many NULLs, so old
   returned loans don't clash.
-- **Data types**: `DECIMAL(8,2)` for money (exact, no float rounding), `DATETIME` for when
-  something happened, `DATE` for the due date, `ENUM` for fixed status values.
+- **Data types**: `CHAR(4)` for the fixed-length Book ID, `DECIMAL(8,2)` for money (exact),
+  `DATETIME` for when something happened, `DATE` for the due date, `ENUM` for fixed statuses.
 
 ## 2. Indexes (db/indexes.sql, proof in db/outputs/)
 
@@ -174,8 +195,8 @@ Suggested split: **Student 1** schema + ER + constraints, **Student 2** indexes 
 |---|---|---|
 | `issues(member_id, return_date)` | books a member holds now (runs on **every** issue) | ref on FK index, 4 rows -> ref on both columns, 2 rows, **"Using index" (covering)** |
 | `issues(return_date, due_date)` | overdue report, due-soon list | **ALL** (full scan, 20 rows) -> **range**, 4 rows |
-| `scan_logs(device_id, scanned_at)` | 60-second issue window (runs on **every** book scan) | **ALL** 31 rows + filesort -> **range** 1 row, backward index scan, no filesort |
-| (already there) UNIQUE `rfid_uid`, `rfid_tag` | tag lookup on every scan | **const**, 1 row: UNIQUE already creates an index |
+| `scan_logs(device_id, scanned_at)` | 60-second issue window (runs on **every** Book ID entered) | **ALL** 31 rows + filesort -> **range** 1 row, backward index scan, no filesort |
+| (already there) UNIQUE `rfid_uid`, UNIQUE `book_code` | card tap lookup / Book ID lookup | **const**, 1 row: UNIQUE already creates an index |
 
 Why `(return_date, due_date)` and not just `due_date`: every **old returned** loan also
 has a due date in the past. So `due_date < today` matches almost the whole table, and
@@ -188,12 +209,12 @@ Composite index rule: equality column first, then range / sort column (leftmost 
 
 | # | report | SQL ideas to mention |
 |---|---|---|
-| Q1 | overdue books + member + fine so far | 4-table INNER JOIN, `DATEDIFF`, `IS NULL`, computed column |
+| Q1 | overdue books + member + Book ID + fine so far | 4-table INNER JOIN, `DATEDIFF`, `IS NULL`, computed column |
 | Q2 | top 10 most borrowed titles | JOIN, `GROUP BY`, `COUNT`, `ORDER BY ... DESC`, `LIMIT` |
 | Q3 | category-wise issue count | **LEFT JOIN** keeps categories with 0 issues, `COUNT(DISTINCT)` |
-| Q4 | a member's current books | parameter `@member_id` (`?` in the API), `CASE WHEN` |
+| Q4 | a member's current books (with Book IDs) | parameter `@member_id` (`?` in the API), `CASE WHEN` |
 | Q5 | fines collected per month | `WHERE status='paid'`, `DATE_FORMAT`, `GROUP BY` month, `SUM` |
-| Q6 | daily footfall (last 7 days) | `COUNT(DISTINCT CASE ...)`, `SUM(condition)` counts true rows |
+| Q6 | daily footfall (last 7 days) | `COUNT(DISTINCT CASE ...)` of card UIDs, `SUM(condition)` counts true rows |
 | Q7 | titles with zero available copies | LEFT JOIN + `GROUP BY` + **HAVING**, `COALESCE` for books with no copies |
 
 WHERE filters rows **before** grouping; HAVING filters groups **after** (Q7).
@@ -201,24 +222,25 @@ WHERE filters rows **before** grouping; HAVING filters groups **after** (Q7).
 ## 4. Data flow of one scan (src/routes/scan.js)
 
 ```
-phone (Web NFC: event.serialNumber) or typed UID
-  -> POST /api/scan {uid, device_id}
-  -> 1. INSERT INTO scan_logs (uid, device_id)       -- always logged first
-  -> 2. what is this UID?
-       member card   -> rules OK?  member_ready  /  rejected (blocked, unpaid fine, limit)
-       copy 'issued' -> RETURN transaction
-       copy on shelf -> member_ready on SAME device in last 60 s (from scan_logs)?
-                          yes -> ISSUE transaction      no -> INFO (title, shelf, copies)
-       not found     -> unregistered
+phone: card tap (Web NFC event.serialNumber)  or  typed 4-digit Book ID
+  -> POST /api/scan {uid, device_id}  or  {book_code, device_id}
+  -> validate: uid = hex bytes, book_code = exactly 4 digits (else 400, nothing logged)
+  -> 1. INSERT INTO scan_logs (scanned_code, device_id)   -- always logged first
+  -> 2. card UID?  member found -> rules OK? member_ready / rejected
+                   not found    -> "Unknown card ..."
+       Book ID?    copy 'issued'   -> RETURN transaction
+                   copy on shelf   -> member_ready card on SAME device in last 60 s
+                                      (read from scan_logs)? yes -> ISSUE, no -> INFO
+                   no such copy    -> "No book with ID ...."
   -> 3. UPDATE scan_logs SET scan_type, action, message   -- result saved on the same row
   -> JSON {action, message, member?, book?, due_date?, fine?}
 ```
 
 **Borrow rule**: `status = 'active'` AND open loans < `max_books` AND no unpaid fines.
 
-**60-second window** is a query on `scan_logs`, not a variable in server memory, so it
-survives a server restart. It uses the latest *member* scan on that device. If that
-member was rejected, an earlier "ready" member does not get the book.
+**60-second window** is a query on `scan_logs` (joined to members ON `rfid_uid = scanned_code`),
+not a variable in server memory, so it survives a server restart. It uses the latest *card*
+on that device. If that member was rejected, an earlier "ready" member does not get the book.
 
 **ISSUE transaction**
 ```sql
@@ -262,5 +284,8 @@ limit at the same time. *Durable*, after COMMIT, InnoDB keeps it even if the ser
   `NOW()` and `CURDATE()` are Indian time.
 - **What if the server crashes in the middle of an issue?** The transaction never
   committed, so MySQL rolls it back. The scan_logs row stays as `pending`.
+- **Why one `scanned_code` column for two kinds of value?** A log row is either a card tap or a
+  Book ID, never both; `scan_type` says which. Card UIDs (hex with colons) and Book IDs
+  (4 digits) can never look the same.
 - **How does the dashboard update live?** Every 2 s it calls `/api/activity?since=<last log_id>`
   and only gets scans newer than the last one it has (`log_id > ?`, uses the primary key).

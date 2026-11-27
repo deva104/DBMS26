@@ -1,4 +1,5 @@
 %% ER diagram - Library Management System with RFID
+%% RFID = member cards only; book copies use a typed 4-digit Book ID (book_code).
 %% Render: npx -p @mermaid-js/mermaid-cli mmdc -i docs/er-diagram.mmd -o docs/er-diagram.png
 erDiagram
     CATEGORIES ||--o{ BOOKS : "classifies"
@@ -6,8 +7,8 @@ erDiagram
     BOOK_COPIES ||--o{ ISSUES : "is lent in"
     MEMBERS ||--o{ ISSUES : "borrows in"
     ISSUES ||--o| FINES : "late return creates"
-    MEMBERS |o..o{ SCAN_LOGS : "card scanned (uid, no FK)"
-    BOOK_COPIES |o..o{ SCAN_LOGS : "tag scanned (uid, no FK)"
+    MEMBERS |o..o{ SCAN_LOGS : "card tapped (scanned_code = rfid_uid, no FK)"
+    BOOK_COPIES |o..o{ SCAN_LOGS : "Book ID typed (scanned_code = book_code, no FK)"
 
     CATEGORIES {
         int category_id PK
@@ -25,7 +26,7 @@ erDiagram
     BOOK_COPIES {
         int copy_id PK
         int book_id FK "RESTRICT"
-        varchar rfid_tag UK "NTAG UID e.g. 04:BB:00:01"
+        char book_code UK "4-digit Book ID e.g. 1001, CHECK 4 digits"
         varchar shelf_location
         enum status "available | issued | lost"
         date added_on
@@ -38,7 +39,7 @@ erDiagram
         varchar phone "CHECK 10 digits"
         varchar department "CHECK ENTC CS IT Mech Civil"
         enum member_type "student | faculty"
-        varchar rfid_uid UK "card UID, NULL = no card"
+        varchar rfid_uid UK "NTAG213 card UID, NULL = no card"
         tinyint max_books "student 3, faculty 5"
         enum status "active | blocked"
         date joined_on
@@ -61,7 +62,7 @@ erDiagram
     }
     SCAN_LOGS {
         int log_id PK
-        varchar uid "any scanned UID"
+        varchar scanned_code "card UID or Book ID"
         varchar device_id "which phone or desk"
         enum scan_type "member | book | unknown"
         varchar action "member_ready issue return info ..."

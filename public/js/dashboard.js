@@ -8,11 +8,11 @@ let logs = [];
 async function loadLists() {
   const [open, overdue] = await Promise.all([api('/api/issues?status=open'), api('/api/issues?status=overdue')]);
   document.getElementById('overdue').innerHTML = makeTable(overdue, [
-    ['member', 'Member'], ['department', 'Dept'], ['title', 'Book'], ['rfid_tag', 'Tag'],
+    ['member', 'Member'], ['department', 'Dept'], ['title', 'Book'], ['book_code', 'Book ID'],
     ['due_date', 'Due'], ['days_late', 'Days late'],
   ]);
   document.getElementById('issued').innerHTML = makeTable(open, [
-    ['member', 'Member'], ['title', 'Book'], ['rfid_tag', 'Tag'], ['issue_date', 'Issued'], ['due_date', 'Due'], ['state', 'State'],
+    ['member', 'Member'], ['title', 'Book'], ['book_code', 'Book ID'], ['issue_date', 'Issued'], ['due_date', 'Due'], ['state', 'State'],
   ]);
 }
 
@@ -35,7 +35,7 @@ async function poll() {
     if (data.logs.length > 0) {
       logs = data.logs.concat(logs).slice(0, 10); // newest first, keep 10
       document.getElementById('logs').innerHTML = makeTable(logs, [
-        ['scanned_at', 'Time'], ['uid', 'UID'], ['device_id', 'Device'], ['action', 'Result'], ['message', 'Message'],
+        ['scanned_at', 'Time'], ['scanned_code', 'Card / Book ID'], ['device_id', 'Device'], ['action', 'Result'], ['message', 'Message'],
       ]);
     }
     lastId = data.last_id;

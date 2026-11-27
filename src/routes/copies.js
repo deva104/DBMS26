@@ -1,20 +1,41 @@
-// /api/copies - CRUD for physical book copies (each has its own RFID tag)
+// /api/copies - CRUD for physical book copies.
+// Each copy has a 4-digit Book ID (book_code) written inside its cover - no RFID sticker.
 const router = require('express').Router();
 const { pool } = require('../db');
-const { httpError, toId, text, normalizeUid, assertUidFree } = require('../helpers');
+const { httpError, toId, text, bookCode } = require('../helpers');
 
 // GET /api/copies?book_id=3  - all copies, or only the copies of one book
 router.get('/', async (req, res) => {
   const bookId = req.query.book_id ? toId(req.query.book_id, 'book_id') : 0;
   const [rows] = await pool.execute(
-    `SELECT bc.copy_id, bc.book_id, b.title, bc.rfid_tag, bc.shelf_location, bc.status, bc.added_on
+    `SELECT bc.copy_id, bc.book_id, b.title, bc.book_code, bc.shelf_location, bc.status, bc.added_on
      FROM book_copies bc
      JOIN books b ON b.book_id = bc.book_id
      WHERE ? = 0 OR bc.book_id = ?
-     ORDER BY bc.copy_id`,
+     ORDER BY bc.book_code`,
     [bookId, bookId]
   );
   res.json(rows);
+});
+
+// GET /api/copies/next-code  - the next free 4-digit Book ID for a new copy.
+// (Declared before "/:id" so "next-code" is not read as an id.)
+router.get('/next-code', async (req, res) => {
+  // Like the next line of an accession register: highest Book ID + 1.
+  const [[row]] = await pool.execute('SELECT MAX(CAST(book_code AS UNSIGNED)) AS max_code FROM book_copies');
+  let next = (row.max_code || 1000) + 1;
+  if (next > 9999) {
+    // 9999 is taken: use the smallest unused number instead
+    const [[gap]] = await pool.execute(
+      `SELECT MIN(t.n + 1) AS free_code
+       FROM (SELECT CAST(book_code AS UNSIGNED) AS n FROM book_copies UNION ALL SELECT 0) t
+       WHERE t.n + 1 <= 9999
+         AND LPAD(t.n + 1, 4, '0') NOT IN (SELECT book_code FROM book_copies)`
+    );
+    if (!gap.free_code) throw httpError(409, 'All 4-digit Book IDs are already used');
+    next = gap.free_code;
+  }
+  res.json({ next_code: String(next).padStart(4, '0') });
 });
 
 // GET /api/copies/:id
@@ -30,25 +51,24 @@ router.get('/:id', async (req, res) => {
   res.json(rows[0]);
 });
 
-// POST /api/copies  { book_id, rfid_tag, shelf_location, status? }
+// POST /api/copies  { book_id, book_code, shelf_location, status? }
 router.post('/', async (req, res) => {
   const body = req.body || {};
   const bookId = toId(body.book_id, 'book_id');
-  const tag = normalizeUid(body.rfid_tag);
-  if (!tag) throw httpError(400, 'rfid_tag is required');
+  const code = bookCode(body.book_code, 'Book ID');
   const shelf = text(body, 'shelf_location', { max: 20 });
   // a new copy can only start as available or lost; "issued" happens at the scan desk
   const status = body.status === 'lost' ? 'lost' : 'available';
 
-  await assertUidFree(tag);
+  // a duplicate Book ID is stopped by the UNIQUE key -> friendly 409 from the error handler
   const [result] = await pool.execute(
-    'INSERT INTO book_copies (book_id, rfid_tag, shelf_location, status) VALUES (?, ?, ?, ?)',
-    [bookId, tag, shelf, status]
+    'INSERT INTO book_copies (book_id, book_code, shelf_location, status) VALUES (?, ?, ?, ?)',
+    [bookId, code, shelf, status]
   );
-  res.status(201).json({ copy_id: result.insertId, book_id: bookId, rfid_tag: tag, shelf_location: shelf, status });
+  res.status(201).json({ copy_id: result.insertId, book_id: bookId, book_code: code, shelf_location: shelf, status });
 });
 
-// PUT /api/copies/:id  { book_id, rfid_tag, shelf_location, status }
+// PUT /api/copies/:id  { book_id, book_code, shelf_location, status }
 router.put('/:id', async (req, res) => {
   const id = toId(req.params.id);
   const body = req.body || {};
@@ -57,21 +77,19 @@ router.put('/:id', async (req, res) => {
   const current = found[0].status;
 
   const bookId = toId(body.book_id, 'book_id');
-  const tag = normalizeUid(body.rfid_tag);
-  if (!tag) throw httpError(400, 'rfid_tag is required');
+  const code = bookCode(body.book_code, 'Book ID');
   const shelf = text(body, 'shelf_location', { max: 20 });
   const status = body.status || current;
   if (!['available', 'issued', 'lost'].includes(status)) throw httpError(400, 'status must be available, issued or lost');
   // issue / return only through the scan desk, so issues and copy status never disagree
-  if (current === 'issued' && status !== 'issued') throw httpError(409, 'This copy is issued. Return it by scanning it first.');
+  if (current === 'issued' && status !== 'issued') throw httpError(409, 'This copy is issued. Return it at the scan desk first.');
   if (current !== 'issued' && status === 'issued') throw httpError(409, 'Use the scan desk to issue a copy.');
 
-  await assertUidFree(tag, { copyId: id });
   await pool.execute(
-    'UPDATE book_copies SET book_id = ?, rfid_tag = ?, shelf_location = ?, status = ? WHERE copy_id = ?',
-    [bookId, tag, shelf, status, id]
+    'UPDATE book_copies SET book_id = ?, book_code = ?, shelf_location = ?, status = ? WHERE copy_id = ?',
+    [bookId, code, shelf, status, id]
   );
-  res.json({ copy_id: id, book_id: bookId, rfid_tag: tag, shelf_location: shelf, status });
+  res.json({ copy_id: id, book_id: bookId, book_code: code, shelf_location: shelf, status });
 });
 
 // DELETE /api/copies/:id  (blocked by FK RESTRICT if the copy was ever issued)

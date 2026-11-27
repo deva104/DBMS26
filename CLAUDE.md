@@ -1,5 +1,20 @@
 # CLAUDE.md - Project brief (follow this throughout)
 
+=== DESIGN CHANGE (2026-11-27) - overrides the original brief below ===
+NO book stickers any more. RFID is used ONLY for member cards. 2 real NTAG213 student cards:
+  member 17 Riya Naik            = 04:04:4A:E2:1C:15:91  (card 1)
+  member 18 Sahil Bhide (ENTC)   = 04:F8:2F:E2:1C:15:90  (card 2, was demo faculty)
+Books are identified by a typed 4-digit Book ID (accession-number style):
+- book_copies.rfid_tag replaced by book_code CHAR(4) NOT NULL UNIQUE,
+  CHECK (book_code REGEXP '^[0-9]{4}$'); seed copies 1001-1025 (copy_id n -> 1000+n).
+- scan_logs.uid renamed to scanned_code (card UID or Book ID; scan_type says which).
+- POST /api/scan takes {uid, device_id} for a card OR {book_code, device_id} for a Book ID.
+  Unknown -> "Unknown card ..." / "No book with ID 1234". GET /api/copies/next-code added.
+- The "UID can't be both member and book" cross-check was removed.
+- scan.html = Step 1 tap member card (NFC or typed UID), Step 2 enter 4-digit Book ID.
+- Tests use Book IDs 9990-9999 and clean up. Never commit .env.example with real values.
+Wherever the original brief below says rfid_tag / book tags / book scans, read Book ID.
+
 Build my complete DBMS college mini project end to end: "Library Management System
 with RFID". Work autonomously through all phases below. Run and test everything
 yourself. Only stop when you truly need me (accounts, credentials, clicks on

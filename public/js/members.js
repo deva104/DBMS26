@@ -79,7 +79,7 @@ async function viewMember(id) {
   const m = await api('/api/members/' + id);
   document.getElementById('detail').innerHTML =
     `<h3>${esc(m.name)} (${esc(m.prn)}) - books held now</h3>` +
-    makeTable(m.current_books, [['title', 'Book'], ['rfid_tag', 'Tag'], ['issue_date', 'Issued'], ['due_date', 'Due']]) +
+    makeTable(m.current_books, [['title', 'Book'], ['book_code', 'Book ID'], ['issue_date', 'Issued'], ['due_date', 'Due']]) +
     '<h3>All fines of this member</h3>' +
     makeTable(m.fines, [['fine_id', 'Fine'], ['title', 'Book'], ['amount', 'Rs'], ['status', 'Status'], ['paid_on', 'Paid on']]);
 }

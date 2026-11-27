@@ -19,31 +19,46 @@
 <main>
   <h2>Scan desk</h2>
   <p class="small">
-    To issue: scan the member card, then the book within 60 seconds.
-    To return: scan the book. A book scanned on its own shows its details.
+    To issue: tap the member card (step 1), then enter the 4-digit Book ID from inside
+    the cover within 60 seconds (step 2). To return: just enter the Book ID.
+    A Book ID entered without a card shows the book's details.
   </p>
 
-  <p>
-    <button id="nfcBtn">Start NFC scan</button>
-    <span id="nfcStatus" class="small"></span>
-  </p>
+  <div class="box">
+    <b>Step 1 - Tap member card</b><br>
+    <p>
+      <button id="nfcBtn" type="button">Start NFC scan</button>
+      <span id="nfcStatus" class="small"></span>
+    </p>
+    <form id="cardForm">
+      or type card UID:
+      <input id="uidInput" list="uidList" placeholder="04:AA:00:01" autocomplete="off" size="20">
+      <button type="submit">Submit</button>
+      <datalist id="uidList"></datalist>
+    </form>
+  </div>
 
-  <form id="typeForm" class="box">
-    Type UID:
-    <input id="uidInput" list="uidList" placeholder="04:AA:00:01" autocomplete="off" size="16">
-    <button type="submit">Submit</button>
-    <datalist id="uidList"></datalist>
-  </form>
+  <div class="box">
+    <b>Step 2 - Enter 4-digit Book ID</b>
+    <span id="windowMsg" class="ok"></span><br>
+    <form id="bookForm">
+      Book ID:
+      <input id="codeInput" list="codeList" inputmode="numeric" maxlength="4" pattern="[0-9]{4}"
+             title="exactly 4 digits, e.g. 1001" placeholder="1001" size="6" autocomplete="off" required>
+      <button type="submit">Submit</button>
+      <datalist id="codeList"></datalist>
+    </form>
+  </div>
 
-  <div id="result" class="msg grey">Waiting for a scan...</div>
+  <div id="result" class="msg grey">Waiting for a card or a Book ID...</div>
 
   <h3>Last 5 scans</h3>
   <div id="history"><p class="small">No scans yet.</p></div>
 
   <p class="small">
     This device id: <span id="deviceId"></span><br>
-    Sample UIDs: members 04:AA:00:01 to 04:AA:00:18 (09 is blocked, 08 and 11 have unpaid fines),
-    book copies 04:BB:00:01 to 04:BB:00:25.
+    Real cards: Riya Naik and Sahil Bhide. Other members can be typed: 04:AA:00:01 to 04:AA:00:16
+    (09 is blocked, 08 and 11 have unpaid fines). Book IDs: 1001 to 1025.
   </p>
 </main>
 

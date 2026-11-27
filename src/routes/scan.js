@@ -1,35 +1,48 @@
-// POST /api/scan  { uid, device_id }  -  the heart of the RFID system.
+// POST /api/scan  -  the heart of the system. Two kinds of input:
+//   { uid, device_id }        a MEMBER CARD tapped on the phone (NTAG213 via Web NFC,
+//                             or the card UID typed by hand)
+//   { book_code, device_id }  a 4-digit BOOK ID typed by the librarian
+//                             (written inside the book's cover, like an accession number)
 //
-// What a scan does (decided by what the UID belongs to):
-//   member card        -> check borrowing rules -> "member_ready" or "rejected"
-//   copy that is out   -> RETURN (transaction; fine if late)
-//   copy on the shelf  -> if the same device scanned a ready member in the last
-//                         60 s -> ISSUE (transaction), otherwise just show INFO
-//   anything else      -> "unregistered"
+// What happens:
+//   card of a member        -> check borrowing rules -> "member_ready" or "rejected"
+//   Book ID of a copy out   -> RETURN (transaction; fine if late)
+//   Book ID of a copy in    -> if the same device had a ready member card in the last
+//                              60 s -> ISSUE (transaction), otherwise just show INFO
+//   unknown card / Book ID  -> "unregistered"
 // Every scan is first written to scan_logs, then that row is updated with the result.
 const router = require('express').Router();
 const { pool } = require('../db');
-const { httpError, normalizeUid } = require('../helpers');
+const { httpError, normalizeUid, bookCode } = require('../helpers');
 
 // Business rules (also written as plain numbers inside the SQL below):
 //   loan period = 14 days, fine = Rs 2 per late day, issue window = 60 seconds.
 
 router.post('/', async (req, res) => {
   const body = req.body || {};
-  const uid = normalizeUid(body.uid);
-  if (!uid) throw httpError(400, 'uid is required');
   const deviceId = String(body.device_id || '').trim();
   if (!/^[A-Za-z0-9_-]{3,40}$/.test(deviceId)) {
     throw httpError(400, 'device_id is required (3-40 letters, digits, - or _)');
   }
 
+  // exactly one of uid (card) or book_code (typed Book ID)
+  const hasUid = body.uid !== undefined && body.uid !== null && String(body.uid).trim() !== '';
+  const hasCode = body.book_code !== undefined && body.book_code !== null && String(body.book_code).trim() !== '';
+  if (hasUid === hasCode) {
+    throw httpError(400, 'Send either uid (member card) or book_code (4-digit Book ID), not both');
+  }
+  const scannedCode = hasUid ? normalizeUid(body.uid) : bookCode(body.book_code); // 400 if badly formed
+
   // 1. Log the scan FIRST, so every scan is recorded even if a later step fails.
-  const [logged] = await pool.execute('INSERT INTO scan_logs (uid, device_id) VALUES (?, ?)', [uid, deviceId]);
+  const [logged] = await pool.execute('INSERT INTO scan_logs (scanned_code, device_id) VALUES (?, ?)', [
+    scannedCode,
+    deviceId,
+  ]);
   const logId = logged.insertId;
 
   let result;
   try {
-    result = await handleScan(uid, deviceId, logId);
+    result = hasUid ? await handleCard(scannedCode) : await handleBookCode(scannedCode, deviceId, logId);
   } catch (err) {
     await saveLog(logId, 'unknown', 'rejected', 'Server error while processing this scan');
     throw err;
@@ -37,7 +50,7 @@ router.post('/', async (req, res) => {
 
   // 2. Store the outcome on the same log row.
   await saveLog(logId, result.scan_type, result.action, result.message);
-  res.json({ log_id: logId, uid, ...result });
+  res.json({ log_id: logId, scanned_code: scannedCode, ...result });
 });
 
 async function saveLog(logId, scanType, action, message) {
@@ -49,28 +62,34 @@ async function saveLog(logId, scanType, action, message) {
   ]);
 }
 
-// Decide what kind of tag this is and what to do with it.
-async function handleScan(uid, deviceId, logId) {
-  // Is it a member card? (UNIQUE index on rfid_uid -> one-row lookup)
+// ---------- member card tapped ----------
+async function handleCard(uid) {
+  // UNIQUE index on rfid_uid -> one-row lookup
   const [members] = await pool.execute('SELECT member_id FROM members WHERE rfid_uid = ?', [uid]);
-  if (members.length > 0) return memberScan(members[0].member_id);
+  if (members.length === 0) {
+    return { scan_type: 'unknown', action: 'unregistered', message: `Unknown card ${uid} - not registered to any member` };
+  }
+  return memberScan(members[0].member_id);
+}
 
-  // Is it a book copy tag? (UNIQUE index on rfid_tag)
+// ---------- Book ID typed ----------
+async function handleBookCode(code, deviceId, logId) {
+  // UNIQUE index on book_code -> one-row lookup
   const [copies] = await pool.execute(
-    `SELECT c.copy_id, c.rfid_tag, c.status, c.shelf_location, b.book_id, b.title, b.author
+    `SELECT c.copy_id, c.book_code, c.status, c.shelf_location, b.book_id, b.title, b.author
      FROM book_copies c JOIN books b ON b.book_id = c.book_id
-     WHERE c.rfid_tag = ?`,
-    [uid]
+     WHERE c.book_code = ?`,
+    [code]
   );
   if (copies.length === 0) {
-    return { scan_type: 'unknown', action: 'unregistered', message: `Unregistered tag ${uid}` };
+    return { scan_type: 'unknown', action: 'unregistered', message: `No book with ID ${code}` };
   }
   const copy = copies[0];
 
   if (copy.status === 'issued') return returnCopy(copy);
   if (copy.status === 'lost') return bookInfo(copy, 'This copy is marked LOST. ');
 
-  // Copy is on the shelf: was a member scanned on THIS device in the last 60 seconds?
+  // Copy is on the shelf: was a member card tapped on THIS device in the last 60 seconds?
   const memberId = await findReadyMember(deviceId, logId);
   if (memberId) return issueCopy(memberId, copy);
   return bookInfo(copy, '');
@@ -120,14 +139,14 @@ function bookJson(copy) {
   return {
     copy_id: copy.copy_id,
     book_id: copy.book_id,
+    book_code: copy.book_code,
     title: copy.title,
     author: copy.author,
-    rfid_tag: copy.rfid_tag,
     shelf_location: copy.shelf_location,
   };
 }
 
-// Member card scanned.
+// Member card tapped -> may this member borrow?
 async function memberScan(memberId) {
   const m = await getMemberStatus(pool, memberId);
   const reason = whyCannotBorrow(m);
@@ -137,20 +156,21 @@ async function memberScan(memberId) {
   return {
     scan_type: 'member',
     action: 'member_ready',
-    message: `${m.name} - ready to issue (${m.books_out} of ${m.max_books} books out). Scan a book within 60 s.`,
+    message: `${m.name} - ready to issue (${m.books_out} of ${m.max_books} books out). Enter a Book ID within 60 s.`,
     member: memberJson(m),
   };
 }
 
 // The 60-second window is read from the scan_logs TABLE (not server memory),
 // so it still works after a server restart. Uses index (device_id, scanned_at).
-// We look at the LATEST member scan on this device: if that member was
-// rejected, an older "ready" member must not get the book.
+// We look at the LATEST member card tap on this device (scanned_code holds the
+// card UID, joined to members.rfid_uid): if that member was rejected, an older
+// "ready" member must not get the book.
 async function findReadyMember(deviceId, currentLogId) {
   const [rows] = await pool.execute(
     `SELECT s.log_id, s.action, m.member_id
      FROM scan_logs s
-     JOIN members m ON m.rfid_uid = s.uid
+     JOIN members m ON m.rfid_uid = s.scanned_code
      WHERE s.device_id = ?
        AND s.scan_type = 'member'
        AND s.log_id < ?
@@ -169,12 +189,12 @@ async function issueCopy(memberId, copy) {
   try {
     await conn.beginTransaction();
 
-    // Lock the copy row: if two phones scan the same book at once, the second waits here.
+    // Lock the copy row: if two phones enter the same Book ID at once, the second waits here.
     const [[c]] = await conn.execute('SELECT status FROM book_copies WHERE copy_id = ? FOR UPDATE', [copy.copy_id]);
     // Lock the member row so two parallel issues cannot both pass the limit check.
     await conn.execute('SELECT member_id FROM members WHERE member_id = ? FOR UPDATE', [memberId]);
 
-    // Check the rules again inside the transaction (they may have changed since the card scan).
+    // Check the rules again inside the transaction (they may have changed since the card tap).
     const m = await getMemberStatus(conn, memberId);
     const reason = c.status !== 'available' ? 'copy is no longer available' : whyCannotBorrow(m);
     if (reason) {
@@ -182,7 +202,7 @@ async function issueCopy(memberId, copy) {
       return {
         scan_type: 'book',
         action: 'rejected',
-        message: `Cannot issue "${copy.title}" to ${m.name}: ${reason}`,
+        message: `Cannot issue "${copy.title}" (Book ID ${copy.book_code}) to ${m.name}: ${reason}`,
         member: memberJson(m),
         book: bookJson(copy),
       };
@@ -205,7 +225,7 @@ async function issueCopy(memberId, copy) {
     return {
       scan_type: 'book',
       action: 'issue',
-      message: `Issued "${copy.title}" to ${m.name}. Due ${toIndianDate(issue.due_date)}`,
+      message: `Issued "${copy.title}" (Book ID ${copy.book_code}) to ${m.name}. Due ${toIndianDate(issue.due_date)}`,
       member: memberJson(m),
       book: bookJson(copy),
       issue_id: issue.issue_id,
@@ -272,7 +292,7 @@ async function returnCopy(copy) {
     return {
       scan_type: 'book',
       action: 'return',
-      message: `Returned "${copy.title}" from ${loan.name}. ${lateText}`,
+      message: `Returned "${copy.title}" (Book ID ${copy.book_code}) from ${loan.name}. ${lateText}`,
       member: { member_id: loan.member_id, name: loan.name },
       book: bookJson(copy),
       issue_id: loan.issue_id,
@@ -298,7 +318,7 @@ async function bookInfo(copy, prefix) {
     scan_type: 'book',
     action: 'info',
     message:
-      `${prefix}"${copy.title}" by ${copy.author} - shelf ${copy.shelf_location || '?'}` +
+      `${prefix}Book ID ${copy.book_code}: "${copy.title}" by ${copy.author} - shelf ${copy.shelf_location || '?'}` +
       ` - ${Number(n.available)} of ${n.total} copies available`,
     book: { ...bookJson(copy), status: copy.status, available: Number(n.available), total: n.total },
   };

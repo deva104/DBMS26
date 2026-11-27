@@ -1,5 +1,5 @@
 EXPLAIN output AFTER creating db/indexes.sql
-Generated: 17/11/2026, 12:44:11 am IST
+Generated: 27/11/2026, 8:08:58 pm IST
 
 ==============================================================================
 A. Books member 1 currently holds (borrow-limit check, runs on every issue)
@@ -30,7 +30,7 @@ SELECT issue_id, copy_id, member_id, due_date FROM issues WHERE return_date IS N
 1 row
 
 Plan (FORMAT=TREE):
--> Index range scan on issues using idx_issues_return_due over (return_date = NULL AND due_date < '2026-11-17'), with index condition: ((issues.return_date is null) and (issues.due_date < <cache>(curdate())))  (cost=2.06 rows=4)
+-> Index range scan on issues using idx_issues_return_due over (return_date = NULL AND due_date < '2026-11-27'), with index condition: ((issues.return_date is null) and (issues.due_date < <cache>(curdate())))  (cost=2.06 rows=4)
 
 
 ==============================================================================
@@ -45,12 +45,12 @@ SELECT issue_id, member_id, due_date FROM issues WHERE return_date IS NULL AND d
 1 row
 
 Plan (FORMAT=TREE):
--> Index range scan on issues using idx_issues_return_due over (return_date = NULL AND '2026-11-17' <= due_date <= '2026-11-20'), with index condition: ((issues.return_date is null) and (issues.due_date between <cache>(curdate()) and <cache>((curdate() + interval 3 day))))  (cost=0.71 rows=1)
+-> Index range scan on issues using idx_issues_return_due over (return_date = NULL AND '2026-11-27' <= due_date <= '2026-11-30'), with index condition: ((issues.return_date is null) and (issues.due_date between <cache>(curdate()) and <cache>((curdate() + interval 3 day))))  (cost=0.71 rows=1)
 
 
 ==============================================================================
-D. 60-second issue window (runs on every book scan)
-SELECT log_id, uid, action FROM scan_logs WHERE device_id = 'desk-pc-01' AND scan_type = 'member' AND scanned_at >= NOW() - INTERVAL 60 SECOND ORDER BY scanned_at DESC LIMIT 1
+D. 60-second issue window (runs on every Book ID entered)
+SELECT log_id, scanned_code, action FROM scan_logs WHERE device_id = 'desk-pc-01' AND scan_type = 'member' AND scanned_at >= NOW() - INTERVAL 60 SECOND ORDER BY scanned_at DESC LIMIT 1
 
 +----+-------------+-----------+------------+-------+----------------------+----------------------+---------+------+------+----------+---------------------------------------------------------+
 | id | select_type | table     | partitions | type  | possible_keys        | key                  | key_len | ref  | rows | filtered | Extra                                                   |
@@ -62,12 +62,12 @@ SELECT log_id, uid, action FROM scan_logs WHERE device_id = 'desk-pc-01' AND sca
 Plan (FORMAT=TREE):
 -> Limit: 1 row(s)  (cost=0.71 rows=0.333)
     -> Filter: (scan_logs.scan_type = 'member')  (cost=0.71 rows=0.333)
-        -> Index range scan on scan_logs using idx_scan_device_time over (device_id = 'desk-pc-01' AND '2026-11-17 00:43:09' <= scanned_at) (reverse), with index condition: ((scan_logs.device_id = 'desk-pc-01') and (scan_logs.scanned_at >= <cache>((now() - interval 60 second))))  (cost=0.71 rows=1)
+        -> Index range scan on scan_logs using idx_scan_device_time over (device_id = 'desk-pc-01' AND '2026-11-27 20:07:59' <= scanned_at) (reverse), with index condition: ((scan_logs.device_id = 'desk-pc-01') and (scan_logs.scanned_at >= <cache>((now() - interval 60 second))))  (cost=0.71 rows=1)
 
 
 ==============================================================================
-E. Member card lookup by RFID (UNIQUE rfid_uid already indexed)
-SELECT member_id, name FROM members WHERE rfid_uid = '04:AA:00:01'
+E. Member card tap: lookup by RFID card UID (UNIQUE rfid_uid already indexed)
+SELECT member_id, name FROM members WHERE rfid_uid = '04:04:4A:E2:1C:15:91'
 
 +----+-------------+---------+------------+-------+---------------+----------+---------+-------+------+----------+-------+
 | id | select_type | table   | partitions | type  | possible_keys | key      | key_len | ref   | rows | filtered | Extra |
@@ -81,14 +81,14 @@ Plan (FORMAT=TREE):
 
 
 ==============================================================================
-F. Book copy lookup by RFID (UNIQUE rfid_tag already indexed)
-SELECT copy_id, status FROM book_copies WHERE rfid_tag = '04:BB:00:01'
+F. Typed Book ID: lookup by book_code (UNIQUE book_code already indexed)
+SELECT copy_id, status FROM book_copies WHERE book_code = '1001'
 
-+----+-------------+-------------+------------+-------+---------------+----------+---------+-------+------+----------+-------+
-| id | select_type | table       | partitions | type  | possible_keys | key      | key_len | ref   | rows | filtered | Extra |
-+----+-------------+-------------+------------+-------+---------------+----------+---------+-------+------+----------+-------+
-| 1  | SIMPLE      | book_copies | NULL       | const | rfid_tag      | rfid_tag | 130     | const | 1    | 100      | NULL  |
-+----+-------------+-------------+------------+-------+---------------+----------+---------+-------+------+----------+-------+
++----+-------------+-------------+------------+-------+---------------+-----------+---------+-------+------+----------+-------+
+| id | select_type | table       | partitions | type  | possible_keys | key       | key_len | ref   | rows | filtered | Extra |
++----+-------------+-------------+------------+-------+---------------+-----------+---------+-------+------+----------+-------+
+| 1  | SIMPLE      | book_copies | NULL       | const | book_code     | book_code | 16      | const | 1    | 100      | NULL  |
++----+-------------+-------------+------------+-------+---------------+-----------+---------+-------+------+----------+-------+
 1 row
 
 Plan (FORMAT=TREE):

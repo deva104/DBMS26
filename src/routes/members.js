@@ -1,7 +1,7 @@
 // /api/members - CRUD for library members (students and faculty)
 const router = require('express').Router();
 const { pool } = require('../db');
-const { httpError, toId, text, int, oneOf, normalizeUid, assertUidFree } = require('../helpers');
+const { httpError, toId, text, int, oneOf, normalizeUid } = require('../helpers');
 
 // Read and check the fields of a member from the request body.
 function readMember(body = {}) {
@@ -45,7 +45,7 @@ router.get('/:id', async (req, res) => {
   const [members] = await pool.execute('SELECT * FROM members WHERE member_id = ?', [id]);
   if (members.length === 0) throw httpError(404, 'Member not found');
   const [books] = await pool.execute(
-    `SELECT i.issue_id, b.title, c.rfid_tag, i.issue_date, i.due_date
+    `SELECT i.issue_id, b.title, c.book_code, i.issue_date, i.due_date
      FROM issues i
      JOIN book_copies c ON c.copy_id = i.copy_id
      JOIN books b       ON b.book_id = c.book_id
@@ -69,7 +69,6 @@ router.get('/:id', async (req, res) => {
 // POST /api/members
 router.post('/', async (req, res) => {
   const m = readMember(req.body);
-  if (m.rfid_uid) await assertUidFree(m.rfid_uid);
   const [result] = await pool.execute(
     `INSERT INTO members (prn, name, email, phone, department, member_type, rfid_uid, max_books, status)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -82,7 +81,6 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
   const id = toId(req.params.id);
   const m = readMember(req.body);
-  if (m.rfid_uid) await assertUidFree(m.rfid_uid, { memberId: id });
   const [result] = await pool.execute(
     `UPDATE members SET prn = ?, name = ?, email = ?, phone = ?, department = ?,
             member_type = ?, rfid_uid = ?, max_books = ?, status = ?

@@ -1,6 +1,5 @@
-// helpers.js - shared helpers: input validation, RFID UID format,
+// helpers.js - shared helpers: input validation, card UID / Book ID format,
 // and the central error handler that turns MySQL errors into friendly messages.
-const { pool } = require('./db');
 
 // Create an error that the error handler sends back as { error: message }.
 function httpError(status, message) {
@@ -49,30 +48,28 @@ function oneOf(body, field, allowed, fallback) {
   return value;
 }
 
-// ---------- RFID UIDs ----------
+// ---------- member card UIDs (the RFID part) ----------
 
 // Web NFC gives UIDs like "04:a1:b2:c3:d4:e5:f6"; people may type "04A1B2C3".
 // We store every UID the same way: upper-case hex pairs joined by ':'.
 function normalizeUid(raw) {
   if (raw === undefined || raw === null || String(raw).trim() === '') return null;
   const s = String(raw).trim();
-  if (!/^[0-9A-Fa-f:\-\s]+$/.test(s)) throw httpError(400, 'UID must be hex bytes like 04:AA:00:01');
+  if (!/^[0-9A-Fa-f:\-\s]+$/.test(s)) throw httpError(400, 'Card UID must be hex bytes like 04:AA:00:01');
   const hex = s.replace(/[:\-\s]/g, '').toUpperCase();
   if (hex.length % 2 !== 0 || hex.length < 4 || hex.length > 20) {
-    throw httpError(400, 'UID must be 2 to 10 hex bytes like 04:AA:00:01');
+    throw httpError(400, 'Card UID must be 2 to 10 hex bytes like 04:AA:00:01');
   }
   return hex.match(/../g).join(':');
 }
 
-// One UID must not be BOTH a member card and a book tag (UNIQUE works only inside one table).
-async function assertUidFree(uid, { memberId = 0, copyId = 0 } = {}) {
-  const [rows] = await pool.execute(
-    `SELECT 'member card' AS used_by FROM members WHERE rfid_uid = ? AND member_id <> ?
-     UNION ALL
-     SELECT 'book copy' FROM book_copies WHERE rfid_tag = ? AND copy_id <> ?`,
-    [uid, memberId, uid, copyId]
-  );
-  if (rows.length > 0) throw httpError(409, `UID ${uid} is already used by a ${rows[0].used_by}`);
+// ---------- Book IDs (typed, no RFID) ----------
+
+// A copy's Book ID is exactly 4 digits, e.g. "1001" (like an accession number).
+function bookCode(raw, field = 'book_code') {
+  const s = raw === undefined || raw === null ? '' : String(raw).trim();
+  if (!/^[0-9]{4}$/.test(s)) throw httpError(400, `${field} must be exactly 4 digits, like 1001`);
+  return s;
 }
 
 // ---------- central error handler ----------
@@ -89,7 +86,7 @@ const FK_MESSAGES = {
 // CHECK constraint names (see schema.sql) -> readable message.
 const CHECK_MESSAGES = {
   chk_books_year: 'pub_year must be between 1900 and 2100',
-  chk_copies_tag: 'rfid_tag must look like 04:BB:00:01',
+  chk_copies_code: 'Book ID must be exactly 4 digits, like 1001',
   chk_members_dept: 'department must be one of ENTC, CS, IT, Mech, Civil',
   chk_members_max: 'max_books must be between 1 and 10',
   chk_members_email: 'email is not a valid address',
@@ -97,6 +94,17 @@ const CHECK_MESSAGES = {
   chk_members_uid: 'rfid_uid must look like 04:AA:00:01',
   chk_fines_amount: 'fine amount must be more than 0',
   chk_fines_paid: 'a paid fine needs paid_on, an unpaid fine must not have it',
+};
+
+// UNIQUE key name -> readable message ({v} = the duplicate value).
+const DUP_MESSAGES = {
+  book_code: 'Book ID {v} is already used by another copy. Pick a different 4-digit number.',
+  rfid_uid: 'Card UID {v} is already given to another member.',
+  email: 'The email {v} is already registered.',
+  prn: 'PRN {v} is already registered.',
+  isbn: 'A book with ISBN {v} already exists.',
+  name: 'A category called "{v}" already exists.',
+  uq_issues_open_copy: 'That copy is already issued.',
 };
 
 // Express calls this whenever a route throws. Our own errors carry .status;
@@ -116,7 +124,10 @@ function errorHandler(err, req, res, next) {
       return res.status(400).json({ error: 'The linked record does not exist (check the category / book / member id).' });
     case 'ER_DUP_ENTRY': {
       const m = sqlMsg.match(/Duplicate entry '(.*)' for key '(?:\w+\.)?(\w+)'/);
-      return res.status(409).json({ error: m ? `"${m[1]}" already exists (${m[2]} must be unique)` : 'Duplicate value' });
+      if (!m) return res.status(409).json({ error: 'Duplicate value' });
+      const [, value, key] = m;
+      const friendly = DUP_MESSAGES[key];
+      return res.status(409).json({ error: friendly ? friendly.replace('{v}', value) : `"${value}" already exists (${key} must be unique)` });
     }
     case 'ER_CHECK_CONSTRAINT_VIOLATED': {
       const chk = (sqlMsg.match(/'(\w+)'/) || [])[1];
@@ -133,4 +144,4 @@ function errorHandler(err, req, res, next) {
   res.status(500).json({ error: 'Server error: ' + (sqlMsg || err.message) });
 }
 
-module.exports = { httpError, toId, text, int, oneOf, normalizeUid, assertUidFree, errorHandler };
+module.exports = { httpError, toId, text, int, oneOf, normalizeUid, bookCode, errorHandler };

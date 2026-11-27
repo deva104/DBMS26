@@ -6,9 +6,11 @@
 
 -- Indexes we get for free (no need to create them):
 --  * PRIMARY KEY of every table (InnoDB stores rows in PK order).
---  * UNIQUE members.rfid_uid and UNIQUE book_copies.rfid_tag: every RFID scan
---    looks its tag up through one of these unique indexes (EXPLAIN type = const,
---    exactly 1 row read), so tag lookups are already fast.
+--  * UNIQUE members.rfid_uid: every card tap finds the member through this
+--    unique index (EXPLAIN type = const, exactly 1 row read).
+--  * UNIQUE book_copies.book_code: every typed 4-digit Book ID finds its copy
+--    through this unique index (also type = const). So both lookups done on
+--    every scan are already fast - no extra index needed.
 --  * UNIQUE on books.isbn, members.prn, members.email, fines.issue_id.
 --  * InnoDB automatically indexes every FOREIGN KEY column
 --    (issues.copy_id, issues.member_id, book_copies.book_id, books.category_id).
@@ -39,8 +41,10 @@ CREATE INDEX idx_issues_return_due ON issues (return_date, due_date);
 
 -- ---------------------------------------------------------------------
 -- 3. scan_logs(device_id, scanned_at)
---    Query: the 60-second issue window, run on EVERY book scan
+--    Query: the 60-second issue window, run on EVERY Book ID entered
 --           WHERE device_id = ? AND scanned_at >= NOW() - INTERVAL 60 SECOND
+--    (the row found is then joined to members ON rfid_uid = scanned_code,
+--     which uses the UNIQUE rfid_uid index)
 --    scan_logs grows by one row per scan forever. Without this index each
 --    book scan reads the whole log; with it MySQL goes to this device's rows
 --    and reads only the last minute (newest first, for ORDER BY ... LIMIT 1).

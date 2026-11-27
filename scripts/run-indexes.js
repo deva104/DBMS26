@@ -25,16 +25,16 @@ const EXPLAINS = [
     sql: 'SELECT issue_id, member_id, due_date FROM issues WHERE return_date IS NULL AND due_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 3 DAY',
   },
   {
-    title: 'D. 60-second issue window (runs on every book scan)',
-    sql: "SELECT log_id, uid, action FROM scan_logs WHERE device_id = 'desk-pc-01' AND scan_type = 'member' AND scanned_at >= NOW() - INTERVAL 60 SECOND ORDER BY scanned_at DESC LIMIT 1",
+    title: 'D. 60-second issue window (runs on every Book ID entered)',
+    sql: "SELECT log_id, scanned_code, action FROM scan_logs WHERE device_id = 'desk-pc-01' AND scan_type = 'member' AND scanned_at >= NOW() - INTERVAL 60 SECOND ORDER BY scanned_at DESC LIMIT 1",
   },
   {
-    title: 'E. Member card lookup by RFID (UNIQUE rfid_uid already indexed)',
-    sql: "SELECT member_id, name FROM members WHERE rfid_uid = '04:AA:00:01'",
+    title: 'E. Member card tap: lookup by RFID card UID (UNIQUE rfid_uid already indexed)',
+    sql: "SELECT member_id, name FROM members WHERE rfid_uid = '04:04:4A:E2:1C:15:91'",
   },
   {
-    title: 'F. Book copy lookup by RFID (UNIQUE rfid_tag already indexed)',
-    sql: "SELECT copy_id, status FROM book_copies WHERE rfid_tag = '04:BB:00:01'",
+    title: 'F. Typed Book ID: lookup by book_code (UNIQUE book_code already indexed)',
+    sql: "SELECT copy_id, status FROM book_copies WHERE book_code = '1001'",
   },
 ];
 

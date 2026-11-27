@@ -13,11 +13,12 @@ SET @member_id = 1;
 -- Q1 overdue_books: Overdue books with member name and fine due
 -- Books still out (return_date IS NULL) whose due date has passed.
 -- 4-table JOIN; fine so far = days late x Rs 2 (the real fine row is created on return).
+-- book_code = the 4-digit Book ID written inside the cover of that copy.
 SELECT i.issue_id,
        m.name                           AS member,
        m.department,
        b.title,
-       c.rfid_tag,
+       c.book_code,
        DATE(i.issue_date)               AS issued_on,
        i.due_date,
        DATEDIFF(CURDATE(), i.due_date)     AS days_late,
@@ -58,9 +59,10 @@ ORDER BY total_issues DESC, category;
 
 -- Q4 member_books: Books a member currently holds
 -- Uses index idx_issues_member_return (member_id, return_date).
+-- book_code tells the member which physical copy (4-digit Book ID) they hold.
 SELECT m.name            AS member,
        b.title,
-       c.rfid_tag,
+       c.book_code,
        DATE(i.issue_date) AS issued_on,
        i.due_date,
        CASE WHEN i.due_date < CURDATE() THEN 'OVERDUE' ELSE 'on time' END AS state
@@ -83,11 +85,12 @@ GROUP BY DATE_FORMAT(paid_on, '%Y-%m')
 ORDER BY month;
 
 -- Q6 daily_footfall: Daily footfall from scan_logs (last 7 days)
--- Footfall = different members who scanned their card that day.
+-- Footfall = different members who tapped their card that day
+-- (member scans store the card UID in scanned_code; book scans store the Book ID).
 -- SUM(condition) counts rows where the condition is true.
 SELECT DATE(scanned_at)                                          AS day,
        COUNT(*)                                                  AS total_scans,
-       COUNT(DISTINCT CASE WHEN scan_type = 'member' THEN uid END) AS members_visited,
+       COUNT(DISTINCT CASE WHEN scan_type = 'member' THEN scanned_code END) AS members_visited,
        SUM(action = 'issue')                                     AS issues,
        SUM(action = 'return')                                    AS returns,
        SUM(action IN ('rejected', 'unregistered'))               AS refused
