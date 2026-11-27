@@ -39,14 +39,5 @@ CREATE INDEX idx_issues_member_return ON issues (member_id, return_date);
 -- ---------------------------------------------------------------------
 CREATE INDEX idx_issues_return_due ON issues (return_date, due_date);
 
--- ---------------------------------------------------------------------
--- 3. scan_logs(device_id, scanned_at)
---    Query: the 60-second issue window, run on EVERY Book ID entered
---           WHERE device_id = ? AND scanned_at >= NOW() - INTERVAL 60 SECOND
---    (the row found is then joined to members ON rfid_uid = scanned_code,
---     which uses the UNIQUE rfid_uid index)
---    scan_logs grows by one row per scan forever. Without this index each
---    book scan reads the whole log; with it MySQL goes to this device's rows
---    and reads only the last minute (newest first, for ORDER BY ... LIMIT 1).
--- ---------------------------------------------------------------------
-CREATE INDEX idx_scan_device_time ON scan_logs (device_id, scanned_at);
+-- (The scan log moved to MongoDB. Its index for the 60-second issue window,
+--  scan_events {device_id: 1, scanned_at: -1}, is in db/mongo_schema.js.)

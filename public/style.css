@@ -44,7 +44,7 @@ p { margin: 6px 0; }
 /* ---------- forms ---------- */
 label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 4px; }
 .field { margin-bottom: 12px; }
-input, select {
+input, select, textarea {
   font: inherit;
   width: 100%;
   padding: 7px 9px;
@@ -53,7 +53,7 @@ input, select {
   background: #fff;
   color: inherit;
 }
-input:focus, select:focus { outline: 2px solid #a9c8f3; border-color: #1d5fbf; }
+input:focus, select:focus, textarea:focus { outline: 2px solid #a9c8f3; border-color: #1d5fbf; }
 input:disabled { background: #f1f2f4; }
 input.bad, select.bad { border-color: #b3261e; }
 .hint { display: block; font-size: 13px; color: #5f6670; margin-top: 3px; }

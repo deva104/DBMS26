@@ -134,44 +134,5 @@ INSERT INTO fines (fine_id, issue_id, amount, status, paid_on) VALUES
   (5, 11, 10.00, 'unpaid', NULL),
   (6, 14, 4.00,  'paid',   TIMESTAMP(CURDATE() - INTERVAL 5 DAY,  '11:15:00'));
 
--- ---------- scan_logs (31 scans over the last 7 days) ----------
--- Two devices: the librarian's desk PC and a phone. Member scans = card UIDs, book scans = typed Book IDs.
-INSERT INTO scan_logs (scanned_code, device_id, scan_type, action, message, scanned_at) VALUES
-  -- 7 days ago
-  ('04:AA:00:06', 'desk-pc-01',   'member',  'member_ready', 'Ananya Kale - ready to issue (0 of 3 books out). Enter a Book ID within 60 s.', TIMESTAMP(CURDATE() - INTERVAL 7 DAY, '10:00:00')),
-  ('1013', 'desk-pc-01',   'book',    'info',         '"Electronic Devices and Circuit Theory (11th Ed.)" by Robert L. Boylestad, Louis Nashelsky - shelf EC-1A - 1 of 2 copies available', TIMESTAMP(CURDATE() - INTERVAL 7 DAY, '10:20:00')),
-  ('04:AA:00:16', 'desk-pc-01',   'member',  'member_ready', 'Prof. Sanjay Gaikwad - ready to issue (0 of 5 books out). Enter a Book ID within 60 s.', TIMESTAMP(CURDATE() - INTERVAL 7 DAY, '13:30:00')),
-  -- 6 days ago
-  ('1003', 'desk-pc-01',   'book',    'return',       'Returned "Database System Concepts (7th Ed.)" from Sneha Patil. Late by 2 days, fine Rs 4.00', TIMESTAMP(CURDATE() - INTERVAL 6 DAY, '10:05:00')),
-  ('04:7C:1E:A2', 'phone-a91f3c', 'unknown', 'unregistered', 'Unknown card 04:7C:1E:A2 - not registered to any member', TIMESTAMP(CURDATE() - INTERVAL 6 DAY, '11:20:33')),
-  ('04:AA:00:09', 'desk-pc-01',   'member',  'rejected',     'Yash Shinde - cannot borrow: member is blocked', TIMESTAMP(CURDATE() - INTERVAL 6 DAY, '15:42:10')),
-  -- 5 days ago
-  ('04:AA:00:01', 'desk-pc-01',   'member',  'member_ready', 'Aarav Kulkarni - ready to issue (0 of 3 books out). Enter a Book ID within 60 s.', TIMESTAMP(CURDATE() - INTERVAL 5 DAY, '11:01:48')),
-  ('1001', 'desk-pc-01',   'book',    'issue',        CONCAT('Issued "Database System Concepts (7th Ed.)" to Aarav Kulkarni. Due ', DATE_FORMAT(CURDATE() + INTERVAL 9 DAY, '%d-%m-%Y')), TIMESTAMP(CURDATE() - INTERVAL 5 DAY, '11:02:10')),
-  ('1005', 'phone-a91f3c', 'book',    'info',         '"Operating System Concepts (10th Ed.)" by Abraham Silberschatz, Peter B. Galvin, Greg Gagne - shelf CS-1B - 2 of 2 copies available', TIMESTAMP(CURDATE() - INTERVAL 5 DAY, '12:15:00')),
-  ('04:AA:00:08', 'desk-pc-01',   'member',  'rejected',     'Tanvi Gokhale - cannot borrow: unpaid fine of Rs 8.00', TIMESTAMP(CURDATE() - INTERVAL 5 DAY, '16:30:20')),
-  -- 4 days ago
-  ('04:AA:00:15', 'desk-pc-01',   'member',  'member_ready', 'Dr. Meera Deshpande - ready to issue (0 of 5 books out). Enter a Book ID within 60 s.', TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '09:45:00')),
-  ('1014', 'phone-a91f3c', 'book',    'info',         '"Digital Design (6th Ed.)" by M. Morris Mano, Michael D. Ciletti - shelf EC-1B - 1 of 1 copies available', TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '10:10:00')),
-  ('04:AA:00:11', 'desk-pc-01',   'member',  'rejected',     'Pratik More - cannot borrow: unpaid fine of Rs 10.00', TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '13:05:00')),
-  ('04:AA:00:07', 'desk-pc-01',   'member',  'member_ready', 'Siddharth Pawar - ready to issue (0 of 3 books out). Enter a Book ID within 60 s.', TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '14:30:00')),
-  -- 3 days ago
-  ('04:AA:00:01', 'desk-pc-01',   'member',  'member_ready', 'Aarav Kulkarni - ready to issue (1 of 3 books out). Enter a Book ID within 60 s.', TIMESTAMP(CURDATE() - INTERVAL 3 DAY, '14:20:05')),
-  ('1006', 'desk-pc-01',   'book',    'issue',        CONCAT('Issued "Introduction to Algorithms (3rd Ed.)" to Aarav Kulkarni. Due ', DATE_FORMAT(CURDATE() + INTERVAL 11 DAY, '%d-%m-%Y')), TIMESTAMP(CURDATE() - INTERVAL 3 DAY, '14:20:30')),
-  ('1052',        'phone-a91f3c', 'unknown', 'unregistered', 'No book with ID 1052', TIMESTAMP(CURDATE() - INTERVAL 3 DAY, '15:00:00')),
-  ('1010', 'phone-a91f3c', 'book',    'info',         '"Let Us C (17th Ed.)" by Yashavant Kanetkar - shelf CS-2B - 2 of 2 copies available', TIMESTAMP(CURDATE() - INTERVAL 3 DAY, '16:10:00')),
-  -- 2 days ago
-  ('04:AA:00:04', 'desk-pc-01',   'member',  'member_ready', 'Priya Joshi - ready to issue (1 of 3 books out). Enter a Book ID within 60 s.', TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '10:30:00')),
-  ('1011', 'desk-pc-01',   'book',    'info',         '"Data Structures Using C (2nd Ed.)" by Reema Thareja - shelf CS-2C - 1 of 1 copies available', TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '10:31:30')),
-  ('04:AA:00:09', 'desk-pc-01',   'member',  'rejected',     'Yash Shinde - cannot borrow: member is blocked', TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '11:45:00')),
-  ('04:AA:00:12', 'desk-pc-01',   'member',  'member_ready', 'Neha Chavan - ready to issue (0 of 3 books out). Enter a Book ID within 60 s.', TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '12:00:00')),
-  ('04:AA:00:13', 'phone-a91f3c', 'member',  'member_ready', 'Aditya Sawant - ready to issue (0 of 3 books out). Enter a Book ID within 60 s.', TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '15:15:00')),
-  ('1009', 'phone-a91f3c', 'book',    'info',         '"Let Us C (17th Ed.)" by Yashavant Kanetkar - shelf CS-2B - 2 of 2 copies available', TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '15:16:10')),
-  -- yesterday
-  ('04:AA:00:10', 'desk-pc-01',   'member',  'member_ready', 'Isha Bhosale - ready to issue (1 of 3 books out). Enter a Book ID within 60 s.', TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '09:30:00')),
-  ('1016', 'desk-pc-01',   'book',    'info',         '"Microprocessor Architecture, Programming and Applications with the 8085" by Ramesh S. Gaonkar - shelf EC-2A - 1 of 1 copies available', TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '09:50:00')),
-  ('04:AA:00:03', 'desk-pc-01',   'member',  'member_ready', 'Rohan Deshmukh - ready to issue (1 of 3 books out). Enter a Book ID within 60 s.', TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '11:00:00')),
-  ('04:E1:77:30', 'phone-a91f3c', 'unknown', 'unregistered', 'Unknown card 04:E1:77:30 - not registered to any member', TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '12:40:00')),
-  ('04:AA:00:08', 'desk-pc-01',   'member',  'rejected',     'Tanvi Gokhale - cannot borrow: unpaid fine of Rs 8.00', TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '14:00:00')),
-  ('04:AA:00:14', 'desk-pc-01',   'member',  'member_ready', 'Kavya Apte - ready to issue (0 of 3 books out). Enter a Book ID within 60 s.', TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '16:20:00')),
-  ('1020', 'desk-pc-01',   'book',    'info',         '"Engineering Thermodynamics (6th Ed.)" by P. K. Nag - shelf ME-1C - 1 of 1 copies available', TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '16:45:00'));
+-- Scans (scan_events), book details / reviews and the audit log are seeded into
+-- MongoDB by "npm run mongo:seed" (scripts/mongo-seed.js), using the ids above.

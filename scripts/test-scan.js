@@ -5,7 +5,11 @@
 // Uses its own TEST members (cards FE:ED:..) and a TEST copy with Book ID 9990;
 // everything it creates is deleted at the end. Test Book IDs are 9990-9999.
 const { pool } = require('../src/db');
-const { startServer, stopServer, api, check, summary } = require('./test-utils');
+const { ObjectId } = require('mongodb');
+const { mongo, connectMongo } = require('../src/mongo');
+const { startServer, stopServer, closeDatabases, cleanupTestAudit, api, check, summary } = require('./test-utils');
+
+const events = () => mongo().collection('scan_events'); // the scan log lives in MongoDB
 
 const MEMBER_UID = 'FE:ED:00:01'; // TEST active student card
 const BLOCKED_UID = 'FE:ED:00:02'; // TEST blocked student card
@@ -43,10 +47,12 @@ async function cleanup() {
   await pool.query(`DELETE FROM issues WHERE member_id IN (${ids}) OR copy_id IN (${copies})`);
   await pool.query(`DELETE FROM book_copies WHERE book_code BETWEEN '9990' AND '9999'`);
   await pool.query(`DELETE FROM members WHERE rfid_uid IN ('${MEMBER_UID}', '${BLOCKED_UID}')`);
-  await pool.query(`DELETE FROM scan_logs WHERE device_id LIKE 'test-%'`);
+  await events().deleteMany({ device_id: /^test-/ });
+  await cleanupTestAudit(); // the fine paid by the TEST member
 }
 
 async function main() {
+  await connectMongo();
   await cleanup(); // in case an earlier run crashed half-way
   await pool.query(
     `INSERT INTO members (prn, name, email, department, member_type, rfid_uid, max_books, status) VALUES
@@ -95,11 +101,11 @@ async function main() {
   r = await typeBook(BOOK_CODE, 'D');
   check('5. Card on device C, Book ID on device D -> INFO (no issue)', r.body?.action === 'info', JSON.stringify(r.body));
 
-  // 6. the window comes from scan_logs: make the card tap 61 s old in the table
+  // 6. the window comes from MongoDB scan_events: make the card tap 61 s old there
   r = await tapCard(MEMBER_UID, 'E');
-  await pool.query('UPDATE scan_logs SET scanned_at = NOW() - INTERVAL 61 SECOND WHERE log_id = ?', [r.body.log_id]);
+  await events().updateOne({ _id: new ObjectId(r.body.event_id) }, { $set: { scanned_at: new Date(Date.now() - 61 * 1000) } });
   r = await typeBook(BOOK_CODE, 'E');
-  check('6. Card tap older than 60 s (in scan_logs) -> INFO', r.body?.action === 'info', JSON.stringify(r.body));
+  check('6. Card tap older than 60 s (in scan_events) -> INFO', r.body?.action === 'info', JSON.stringify(r.body));
 
   // 7. ready member followed by a REJECTED member on the same device -> book must not be issued
   await tapCard(MEMBER_UID, 'F');
@@ -198,11 +204,12 @@ async function main() {
   check('     refused card reply has reason "member is blocked"', r.body?.reason === 'member is blocked', JSON.stringify(r.body));
 
   // 15. every valid scan was logged and every log row got its final action
-  row = await one("SELECT COUNT(*) AS n, SUM(action = 'pending') AS pending FROM scan_logs WHERE device_id LIKE ?", [RUN + '-%']);
-  check(`15. scan_logs has all ${scansSent} scans`, row.n === scansSent, `logged ${row.n}`);
+  const runFilter = { device_id: new RegExp('^' + RUN + '-') };
+  row = { n: await events().countDocuments(runFilter), pending: await events().countDocuments({ ...runFilter, action: 'pending' }) };
+  check(`15. scan_events (MongoDB) has all ${scansSent} scans`, row.n === scansSent, `logged ${row.n}`);
   check('    no log row left as pending', Number(row.pending) === 0, `pending: ${row.pending}`);
-  row = await one("SELECT COUNT(*) AS n FROM scan_logs WHERE device_id LIKE ? AND scan_type = 'book' AND scanned_code = ?", [RUN + '-%', BOOK_CODE]);
-  check('    book scans stored the Book ID in scanned_code', row.n > 0, `rows: ${row.n}`);
+  row = { n: await events().countDocuments({ ...runFilter, scan_type: 'book', scanned_code: BOOK_CODE, 'copy.book_code': BOOK_CODE }) };
+  check('    book scans stored the Book ID and an embedded copy snapshot', row.n > 0, `rows: ${row.n}`);
 
   // 16. "Last 5 scans" comes from the database (survives a page reload)
   r = await api('GET', `/api/scans/recent?device_id=${RUN}-A&limit=5`);
@@ -228,6 +235,6 @@ main()
     await stopServer();
     await cleanup();
     console.log('(test rows removed)');
-    await pool.end();
+    await closeDatabases();
     process.exit(summary() ? 0 : 1);
   });

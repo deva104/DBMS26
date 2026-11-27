@@ -1,7 +1,8 @@
-// dashboard.js - polls GET /api/activity?since=<last log id> every 2 seconds.
+// dashboard.js - polls GET /api/activity?since=<time of the newest scan shown> every 2 seconds.
+// (scans come from MongoDB scan_events, the counts and loan lists from MySQL)
 // New scans are added on top; the issued / overdue lists reload when something changed.
 
-let lastId = 0; // newest scan_logs.log_id we have shown
+let lastAt = ''; // scanned_at of the newest scan we have shown ('' = none yet)
 let lastCounts = ''; // counts from the previous poll, to notice changes
 let logs = [];
 let lastOk = 0; // time of the last successful poll
@@ -11,7 +12,7 @@ const bookCell = (r) => twoLines(r.title, 'Book ID ' + r.book_code);
 const dueCell = (r) => dateCell(r.due_date);
 // Call / WhatsApp / Email links for one loan row from /api/issues
 const contactCell = (r) =>
-  contactLinks({ name: r.member, phone: r.phone, email: r.email, title: r.title, code: r.book_code, due: r.due_date, daysLate: r.days_late });
+  contactLinks({ memberId: r.member_id, name: r.member, phone: r.phone, email: r.email, title: r.title, code: r.book_code, due: r.due_date, daysLate: r.days_late });
 
 async function loadLists() {
   const [open, overdue] = await Promise.all([api('/api/issues?status=open'), api('/api/issues?status=overdue')]);
@@ -68,17 +69,16 @@ function showLogs() {
 
 async function poll() {
   try {
-    const data = await api('/api/activity?since=' + lastId);
-    if (data.last_id < lastId) logs = []; // database was re-seeded, start again
+    const data = await api('/api/activity?since=' + encodeURIComponent(lastAt));
 
     const countsText = JSON.stringify(data.counts);
     const changed = data.logs.length > 0 || countsText !== lastCounts;
 
-    if (data.logs.length > 0 || lastId === 0) {
+    if (data.logs.length > 0 || lastAt === '') {
       logs = data.logs.concat(logs).slice(0, 10); // newest first, keep 10
       showLogs();
     }
-    lastId = data.last_id;
+    lastAt = data.last_at || lastAt;
     showCounts(data.counts);
     if (changed) await loadLists();
     lastCounts = countsText;

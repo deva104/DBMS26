@@ -3,7 +3,9 @@
 -- RFID is used for MEMBER CARDS only (NTAG213, read by the phone's NFC).
 -- Books carry no tag: each copy has a typed 4-digit Book ID (book_code),
 -- like the accession number written inside the cover.
--- 7 tables, all InnoDB, every table has a PRIMARY KEY (Aiven requires it).
+-- 6 tables in MySQL, all InnoDB, every table has a PRIMARY KEY (Aiven requires it).
+-- The scan log, book descriptions / reviews and the audit log live in MongoDB
+-- (see db/mongo_schema.js): they are documents and events, not relational rows.
 -- Safe to re-run: drops the tables first (children before parents,
 -- because a parent table cannot be dropped while a foreign key points to it).
 -- =====================================================================
@@ -14,7 +16,7 @@ DROP TABLE IF EXISTS book_copies;
 DROP TABLE IF EXISTS books;
 DROP TABLE IF EXISTS categories;
 DROP TABLE IF EXISTS members;
-DROP TABLE IF EXISTS scan_logs;
+DROP TABLE IF EXISTS scan_logs;   -- old table: scans now go to MongoDB (scan_events)
 
 -- ---------------------------------------------------------------------
 -- 1. categories : subject areas (Computer Science, Civil, ...)
@@ -120,24 +122,4 @@ CREATE TABLE fines (
   CONSTRAINT chk_fines_paid CHECK ((status = 'unpaid' AND paid_on IS NULL)
                                 OR (status = 'paid'   AND paid_on IS NOT NULL)),
   CONSTRAINT fk_fines_issue FOREIGN KEY (issue_id) REFERENCES issues (issue_id) ON DELETE RESTRICT
-) ENGINE = InnoDB;
-
--- ---------------------------------------------------------------------
--- 7. scan_logs : every scan at the desk - a member card tap OR a typed Book ID.
---    scanned_code holds a card UID (scan_type 'member') or a 4-digit Book ID
---    (scan_type 'book'); 'unknown' = matched nothing. No foreign key on purpose:
---    an unknown card or a mistyped Book ID must still be logged.
---    The 60-second "card then Book ID" issue window is read from this table.
--- ---------------------------------------------------------------------
-CREATE TABLE scan_logs (
-  log_id       INT AUTO_INCREMENT PRIMARY KEY,
-  scanned_code VARCHAR(32) NOT NULL,          -- card UID like 04:04:4A:E2:1C:15:91, or Book ID like 1001
-  device_id    VARCHAR(40) NOT NULL,          -- which phone / desk did the scan
-  scan_type  ENUM('member', 'book', 'unknown') NOT NULL DEFAULT 'unknown',
-  action     VARCHAR(20) NOT NULL DEFAULT 'pending',
-  message    VARCHAR(255),
-  scanned_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  -- 'pending' only exists for a moment: the row is inserted first, then updated
-  CONSTRAINT chk_scan_action CHECK (action IN ('pending', 'member_ready', 'issue', 'return',
-                                               'info', 'unregistered', 'rejected'))
 ) ENGINE = InnoDB;

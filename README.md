@@ -6,11 +6,17 @@ DBMS mini project for a college library.
   with Chrome **Web NFC**.
 - **Books have no sticker.** Every physical copy has a **4-digit Book ID** written inside
   the cover, like a library accession number (`1001`, `1002`, ...). The librarian types it.
-- A **Node.js + Express** backend issues books, takes returns and charges fines in a
-  **MySQL 8** database on **Aiven**. The site is live at https://lms-rfid.onrender.com.
+- A **Node.js + Express** backend uses **two databases**:
+  - **MySQL 8 on Aiven** keeps the relational, transactional core: members, books, copies,
+    loans and fines, with foreign keys, CHECK constraints and issue / return **transactions**.
+  - **MongoDB 8 on Atlas** keeps documents and events: every desk scan (`scan_events`), book
+    descriptions / keywords / **reviews** (`book_details`) and the change history (`audit_log`).
+- The site is live at https://lms-rfid.onrender.com.
 
 Features:
-- 7 related tables, PK / FK / UNIQUE / CHECK constraints, a generated column
+- MySQL: 6 related tables, PK / FK / UNIQUE / CHECK constraints, a generated column, transactions
+- MongoDB: 3 collections with **$jsonSchema validators**, 5 indexes, 7 **aggregation pipelines**
+  (incl. `$unwind`, `$group`, `$lookup`), embedded reviews, a text index for book search
 - full CRUD for members, books, copies, categories
 - **Issue / Return** page (phone first): pick *Issue a book* (step 1 card tap, step 2 Book ID
   within 60 s, with a live countdown) or *Return a book* (Book ID only). Issue and return run as
@@ -20,7 +26,10 @@ Features:
   title / author / ISBN / publisher / category / Book ID (shows who holds that copy)
 - **contact borrowers**: Call, WhatsApp and Email links with a pre-filled reminder or overdue
   message on every overdue / issued book
-- 3 indexes with EXPLAIN before / after, 7 report queries
+- 2 MySQL indexes with EXPLAIN before / after, 6 SQL reports; MongoDB explain("executionStats")
+  before / after its indexes, 7 MongoDB reports
+- **History** of every member and book (create / update / delete / reminders) from the audit log,
+  and **reviews** with an average rating on each book
 - plain HTML pages: Issue / Return, Dashboard (live, polls every 2 s), Members, Books, Reports;
   one style.css, no framework, labelled forms, plain-English status badges, works on a phone
 
@@ -28,24 +37,33 @@ Screenshots of every page (desktop and phone) are in [docs/screenshots/](docs/sc
 
 ![Architecture](docs/architecture.png)
 
+Two databases, one rule: **rows that must stay consistent with each other go to MySQL;
+documents and events that are written once and read whole go to MongoDB.**
+(Full reasoning in the viva cheat-sheet, section 6.)
+
 ---
 
 ## Folder structure
 
 ```
-db/schema.sql        7 tables (drops and re-creates them)
+db/schema.sql        6 MySQL tables (drops and re-creates them)
 db/seed.sql          sample data (dates relative to today), 2 real card UIDs
 db/indexes.sql       3 indexes, each with its reason
-db/queries.sql       the 7 report queries (also used by the website)
-db/outputs/          explain_before.txt, explain_after.txt, query_results.txt
-docs/                er-diagram.png, architecture.png + Mermaid sources (.mmd)
+db/queries.sql       the 6 SQL report queries (also used by the website)
+db/mongo_schema.js   MongoDB: $jsonSchema validator + indexes of the 3 collections
+db/mongo_queries.js  MongoDB: the 7 aggregation pipelines (also used by the website)
+db/outputs/          explain_before/after.txt, query_results.txt (MySQL)
+                     mongo_explain_before/after.txt, mongo_results.txt (MongoDB)
+docs/                er-diagram.png (MySQL), mongo-collections.png, architecture.png + Mermaid sources (.mmd)
 docs/screenshots/    every page at desktop width, Issue / Return and Dashboard also on a phone
-scripts/             test-connection, run-sql, run-indexes, run-queries, test-scan, test-crud
+scripts/             test-connection, run-sql, run-indexes, run-queries, mongo-setup, mongo-seed,
+                     mongo-explain, run-mongo-queries, test-scan, test-crud, test-mongo
 src/server.js        Express app (API + static website)
 src/db.js            mysql2 connection pool (SSL, IST time zone)
+src/mongo.js         one shared MongoClient (connected at start-up) + audit() helper
 src/helpers.js       validation, card UID / Book ID format, central error handler
-src/reports.js       reads db/queries.sql
-src/routes/*.js      categories, books, copies, members, scan, scans, circulation, reports, activity
+src/reports.js       reads db/queries.sql, runs db/mongo_queries.js
+src/routes/*.js      categories, books, copies, members, scan, scans, circulation, reports, activity, audit
 public/              scan.html, dashboard.html, members.html, books.html, reports.html, style.css, js/
 ```
 
@@ -72,6 +90,9 @@ Needs Node.js 20+ and an Aiven MySQL service (free plan).
 1. `npm install`
 2. Copy `.env.example` to `.env` and fill in `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`
    from Aiven (Service -> Overview -> Connection information). Keep `DB_NAME=library_db`.
+   Add `MONGODB_URI` (Atlas -> Connect -> Drivers -> the `mongodb+srv://...` string with your
+   password) and `MONGODB_DB=library_mongo`. If you get `querySrv ECONNREFUSED`, your local DNS
+   refuses SRV lookups: add `DNS_SERVERS=8.8.8.8,1.1.1.1`. In Atlas -> Network Access allow your IP.
    Put real values only in `.env`, never in `.env.example` (that file is committed).
 3. Download the Aiven **CA certificate** and save it as `ca.pem` in the project folder.
 4. Run:
@@ -81,13 +102,20 @@ Needs Node.js 20+ and an Aiven MySQL service (free plan).
 | `npm run db:test` | connects over SSL, creates `library_db` if missing, prints version / time zone / cipher |
 | `npm run db:setup` | runs `schema.sql` + `seed.sql` (**resets all data**) |
 | `npm run db:indexes` | EXPLAIN before -> creates indexes -> EXPLAIN after (run right after db:setup) |
-| `npm run db:queries` | runs the 7 queries, saves `db/outputs/query_results.txt` |
+| `npm run db:queries` | runs the 6 SQL queries, saves `db/outputs/query_results.txt` |
+| `npm run mongo:setup` | creates the 3 MongoDB collections with their validators and indexes (safe to re-run) |
+| `npm run mongo:seed` | fills the collections (uses the MySQL ids, so run it after `db:setup`) |
+| `npm run mongo:explain` | drops the Mongo indexes -> explain -> creates them -> explain, saves `mongo_explain_*.txt` |
+| `npm run mongo:queries` | runs the 7 pipelines, saves `db/outputs/mongo_results.txt` |
+| `npm run setup:all` | **full reset of both databases**: db:setup + db:indexes + mongo:setup + mongo:seed |
 | `npm start` | starts the website on http://localhost:3000 |
 | `npm run test:scan` | end-to-end Issue / Return test against the real DB, incl. issue / return modes (50 checks) |
-| `npm run test:crud` | smoke test of every API route, PRN rule, search, contact data (102 checks) |
+| `npm run test:crud` | smoke test of every API route, PRN rule, search, contact data, book details, reviews, history (128 checks) |
+| `npm run test:mongo` | MongoDB: validators reject bad documents, 60 s window from scan_events, reviews, audit entries, cross-database consistency, indexes used (34 checks) |
 | `TEST_URL=https://lms-rfid.onrender.com npm run test:scan` | run a test suite against the deployed app instead (same DB) |
 
-The two test scripts create their own `TEST` rows (test Book IDs 9990-9999) and delete them at the end.
+The test scripts create their own `TEST` rows (test Book IDs 9990-9999, devices `test-...`) in
+both databases and delete them at the end.
 
 > Aiven runs MySQL with `sql_mode = ANSI`: text values must use **'single quotes'**
 > (double quotes mean a column name). All SQL in this project follows that.
@@ -100,7 +128,10 @@ The two test scripts create their own `TEST` rows (test Book IDs 9990-9999) and 
 4. Environment variables: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME=library_db`,
    and `DB_CA` = the whole text of `ca.pem` (from `-----BEGIN CERTIFICATE-----` to
    `-----END CERTIFICATE-----`). The app uses `DB_CA` when it is set, otherwise `./ca.pem`.
-5. Every push to `main` redeploys automatically. Check `https://<your-app>.onrender.com/api/health`.
+   Plus `MONGODB_URI` (the Atlas `mongodb+srv://` string) and `MONGODB_DB=library_mongo`.
+   In **Atlas -> Network Access** add `0.0.0.0/0` (Render's free plan has no fixed IP).
+5. Every push to `main` redeploys automatically. Check `https://<your-app>.onrender.com/api/health`:
+   it shows `mysql` and `mongodb` separately (`"ok": true` for both).
 
 A free Render service sleeps after ~15 minutes without visitors; the first request
 after that takes about a minute. Open `/api/health` a minute before a demo.
@@ -119,11 +150,9 @@ The other 16 members have fake UIDs `04:AA:00:01`-`04:AA:00:16`, which you can t
 **Giving a new card to a member**
 
 1. On the phone, open the scan page, tap *Start NFC scan*, hold the new card to the phone.
-   It shows `Unknown card 04:..:..`; the UID is also saved in scan_logs:
-   ```sql
-   SELECT scanned_code, scanned_at FROM scan_logs
-   WHERE action = 'unregistered' AND scan_type = 'unknown'
-   ORDER BY log_id DESC LIMIT 5;
+   It shows `Unknown card 04:..:..`; the UID is also saved in MongoDB `scan_events`:
+   ```js
+   db.scan_events.find({ action: 'unregistered', scan_type: 'unknown' }).sort({ scanned_at: -1 }).limit(5)
    ```
 2. Store it on the member: **Members -> Edit -> Card UID** (any case / with or without colons),
    or in SQL (upper-case hex with colons; a CHECK constraint rejects other formats):
@@ -140,18 +169,21 @@ The other 16 members have fake UIDs `04:AA:00:01`-`04:AA:00:16`, which you can t
 | method + path | purpose |
 |---|---|
 | `GET/POST /api/members`, `GET/PUT/DELETE /api/members/:id` | members CRUD; `?q=` matches name, PRN, email, phone, dept, card UID |
-| `GET/POST /api/books`, `GET/PUT/DELETE /api/books/:id` | books CRUD; `?q=` matches title, author, ISBN, publisher, category, Book ID |
+| `GET/POST /api/books`, `GET/PUT/DELETE /api/books/:id` | books CRUD (MySQL row + MongoDB book_details together); `?q=` matches title, author, ISBN, publisher, category, Book ID, and description / keywords (Mongo text index) |
+| `POST /api/books/:id/reviews` `{member_id, rating 1-5, comment}` | add a review (pushed into book_details.reviews) |
 | `GET/POST /api/copies`, `GET/PUT/DELETE /api/copies/:id` | copies CRUD by `book_code` (`?book_id=`); issued copies include the borrower |
 | `GET /api/copies/code/:code` | one copy by 4-digit Book ID, with borrower name, PRN, phone, email, due date |
 | `GET /api/copies/next-code` | next free 4-digit Book ID |
-| `GET /api/scans/recent?device_id=..&limit=5` | last scans of one phone, with member name / book title (LEFT JOINs) |
+| `GET /api/scans/recent?device_id=..&limit=5` | last scans of one phone from scan_events (member name / book title are embedded) |
 | `GET/POST /api/categories`, `GET/PUT/DELETE /api/categories/:id` | categories CRUD |
 | `POST /api/scan` `{uid, device_id}` or `{book_code, device_id, mode?}` | card tap or Book ID; `mode` = `issue` / `return` / `auto` (default) -> `{action, message, reason?, member?, book?, due_date?, fine?}` |
 | `GET /api/issues?status=open\|overdue\|all` | loans, with member PRN, phone and email (for contact links) |
 | `GET /api/fines?status=unpaid\|paid\|all`, `POST /api/fines/:id/pay` | fines |
-| `GET /api/reports`, `GET /api/reports/:name` | the 7 report queries |
-| `GET /api/activity?since=<log_id>` | new scans + dashboard counts (polling) |
-| `GET /api/health` | server + database check |
+| `GET /api/reports`, `GET /api/reports/:name` | 13 reports, each labelled `db: MySQL` (6) or `db: MongoDB` (7), with the query text |
+| `GET /api/activity?since=<time>` | scans newer than the last one shown (MongoDB) + dashboard counts (MySQL) |
+| `GET /api/audit?entity=member&entity_id=9` | history of one member / book / copy / category / fine (audit_log, newest first) |
+| `POST /api/reminders` `{member_id, channel, book_code, title, days_late}` | the Call / WhatsApp / Email buttons log a `reminder_sent` entry |
+| `GET /api/health` | server check, with MySQL and MongoDB status separately |
 
 Errors always come back as `{ "error": "..." }`, e.g. *409 "Book ID 1002 is already used by
 another copy"* or *409 "This member has loan history, so they cannot be deleted. Block them instead."*
@@ -160,8 +192,9 @@ another copy"* or *409 "This member has loan history, so they cannot be deleted.
 
 # Viva cheat-sheet
 
-Suggested split: **Student 1** schema + ER + constraints, **Student 2** indexes + 7 queries,
-**Student 3** scan flow + transactions + API.
+Suggested split: **Student 1** MySQL schema + ER + constraints + transactions, **Student 2** indexes +
+SQL queries + MongoDB pipelines, **Student 3** MongoDB design (why two databases, collections,
+validators, embedding) + scan flow + API.
 
 ## 0. Why RFID cards for members but typed Book IDs for books?
 
@@ -176,7 +209,7 @@ Suggested split: **Student 1** schema + ER + constraints, **Student 2** indexes 
 - Both are looked up through a **UNIQUE index** (`rfid_uid`, `book_code`), so either lookup
   reads exactly one row.
 
-## 1. Schema (7 tables)
+## 1. MySQL schema (6 tables)
 
 ![ER diagram](docs/er-diagram.png)
 
@@ -188,7 +221,7 @@ Suggested split: **Student 1** schema + ER + constraints, **Student 2** indexes 
 | members | a student / faculty | `prn`, `email`, `rfid_uid` (card) UNIQUE; student PRN CHECK; `max_books` 3 / 5 |
 | issues | one **loan** | FK copy + FK member; `return_date NULL` = still out |
 | fines | a fine for one late loan | `issue_id` UNIQUE -> at most one fine per loan |
-| scan_logs | every card tap / Book ID entered | `scanned_code` = card UID or Book ID; **no FK on purpose** (unknown ones are logged too) |
+
 
 - **Relationships**: category 1-N books, book 1-N copies, copy 1-N issues, member 1-N issues,
   issue 1-0..1 fine. `issues` is the link (associative) table between members and copies.
@@ -226,14 +259,12 @@ Suggested split: **Student 1** schema + ER + constraints, **Student 2** indexes 
 - **Data types**: `CHAR(4)` for the fixed-length Book ID, `DECIMAL(8,2)` for money (exact),
   `DATETIME` for when something happened, `DATE` for the due date, `ENUM` for fixed statuses.
 
-## 2. Indexes (db/indexes.sql, proof in db/outputs/)
+## 2. MySQL indexes (db/indexes.sql, proof in db/outputs/)
 
 | index | query it speeds up | EXPLAIN before -> after |
 |---|---|---|
 | `issues(member_id, return_date)` | books a member holds now (runs on **every** issue) | ref on FK index, 4 rows -> ref on both columns, 2 rows, **"Using index" (covering)** |
 | `issues(return_date, due_date)` | overdue report, due-soon list | **ALL** (full scan, 20 rows) -> **range**, 4 rows |
-| `scan_logs(device_id, scanned_at)` | 60-second issue window (runs on **every** Book ID entered) | **ALL** 31 rows + filesort -> **range** 1 row, backward index scan, no filesort |
-| (same index) | "Recent scans on this device" (`/api/scans/recent`) | **ref** on device_id, read backwards = newest first, no filesort |
 | (already there) UNIQUE `rfid_uid`, UNIQUE `book_code` | card tap lookup / Book ID lookup | **const**, 1 row: UNIQUE already creates an index |
 
 Why `(return_date, due_date)` and not just `due_date`: every **old returned** loan also
@@ -243,7 +274,7 @@ MySQL ignored a plain due_date index (we tried; EXPLAIN still showed ALL). Putti
 
 Composite index rule: equality column first, then range / sort column (leftmost prefix).
 
-## 3. The 7 queries (db/queries.sql)
+## 3. The 6 SQL queries (db/queries.sql)
 
 | # | report | SQL ideas to mention |
 |---|---|---|
@@ -252,10 +283,10 @@ Composite index rule: equality column first, then range / sort column (leftmost 
 | Q3 | category-wise issue count | **LEFT JOIN** keeps categories with 0 issues, `COUNT(DISTINCT)` |
 | Q4 | a member's current books (with Book IDs) | parameter `@member_id` (`?` in the API), `CASE WHEN` |
 | Q5 | fines collected per month | `WHERE status='paid'`, `DATE_FORMAT`, `GROUP BY` month, `SUM` |
-| Q6 | daily footfall (last 7 days) | `COUNT(DISTINCT CASE ...)` of card UIDs, `SUM(condition)` counts true rows |
-| Q7 | titles with zero available copies | LEFT JOIN + `GROUP BY` + **HAVING**, `COALESCE` for books with no copies |
+| Q6 | titles with zero available copies | LEFT JOIN + `GROUP BY` + **HAVING**, `COALESCE` for books with no copies |
 
-WHERE filters rows **before** grouping; HAVING filters groups **after** (Q7).
+WHERE filters rows **before** grouping; HAVING filters groups **after** (Q6). Daily footfall
+moved to MongoDB together with the scan log (pipeline M1, section 6).
 
 ### Search queries (Members and Books pages)
 
@@ -271,6 +302,7 @@ WHERE b.title LIKE ? OR b.author LIKE ? OR REPLACE(b.isbn, '-', '') LIKE ?   -- 
    OR b.publisher LIKE ? OR c.name LIKE ?
    OR EXISTS (SELECT 1 FROM book_copies x                                   -- exact 4-digit Book ID
               WHERE x.book_id = b.book_id AND x.book_code = ?)
+   OR b.book_id IN (?, ?, ...)   -- ids found first in MongoDB: {$text: {$search: '"word" "word"'}}
 ```
 
 - Every `?` is a prepared-statement parameter (`'%' + q + '%'`), so search text cannot inject SQL.
@@ -289,27 +321,33 @@ phone: card tap (Web NFC event.serialNumber)  or  typed 4-digit Book ID
   -> POST /api/scan {uid, device_id}  or  {book_code, device_id, mode}
   -> validate: uid = hex bytes, book_code = exactly 4 digits,
                mode = issue / return / auto (else 400, nothing logged)
-  -> 1. INSERT INTO scan_logs (scanned_code, device_id)   -- always logged first
+  -> 1. MongoDB scan_events.insertOne({..., action: 'pending'})   -- always logged first
   -> 2. card UID?  member found -> rules OK? member_ready / rejected
                    not found    -> "Unknown card ..."
        Book ID?    copy 'issued'   -> mode issue: refused "already issued to <name>. Use Return."
                                       otherwise: RETURN transaction
                    copy on shelf   -> mode return: refused "This book is not issued."
                                       otherwise: member_ready card on SAME device in last 60 s
-                                      (read from scan_logs)? yes -> ISSUE
+                                      (read from scan_events)? yes -> ISSUE
                                       no -> mode issue: refused "Scan the member card first"
                                             mode auto:  INFO
                    copy 'lost'     -> refused (issue / return) or INFO (auto)
                    no such copy    -> "No book with ID ...."
-  -> 3. UPDATE scan_logs SET scan_type, action, message   -- result saved on the same row
+  -> 3. scan_events.updateOne({_id}, {$set: {scan_type, action, message, member, copy}})
   -> JSON {action, message, member?, book?, due_date?, fine?}
 ```
 
 **Borrow rule**: `status = 'active'` AND open loans < `max_books` AND no unpaid fines.
 
-**60-second window** is a query on `scan_logs` (joined to members ON `rfid_uid = scanned_code`),
-not a variable in server memory, so it survives a server restart. It uses the latest *card*
-on that device. If that member was rejected, an earlier "ready" member does not get the book.
+**60-second window** is a MongoDB query, not a variable in server memory, so it survives a
+server restart. It uses the latest *card* on that device; if that member was rejected, an
+earlier "ready" member does not get the book:
+```js
+db.scan_events.findOne(
+  { device_id: 'dev-1a2b', scan_type: 'member', scanned_at: { $gte: <now - 60 s> } },
+  { sort: { scanned_at: -1 } })          // index {device_id: 1, scanned_at: -1}
+// -> action 'member_ready'?  then member.member_id gets the book (MySQL transaction)
+```
 
 **ISSUE transaction**
 ```sql
@@ -352,24 +390,111 @@ limit at the same time. *Durable*, after COMMIT, InnoDB keeps it even if the ser
 - **Where is the time zone set?** `SET time_zone = '+05:30'` on every pool connection, so
   `NOW()` and `CURDATE()` are Indian time.
 - **What if the server crashes in the middle of an issue?** The transaction never
-  committed, so MySQL rolls it back. The scan_logs row stays as `pending`.
+  committed, so MySQL rolls it back. The scan event in MongoDB stays as `pending`.
 - **Why one `scanned_code` column for two kinds of value?** A log row is either a card tap or a
   Book ID, never both; `scan_type` says which. Card UIDs (hex with colons) and Book IDs
   (4 digits) can never look the same.
-- **How does the dashboard update live?** Every 2 s it calls `/api/activity?since=<last log_id>`
-  and only gets scans newer than the last one it has (`log_id > ?`, uses the primary key).
+- **How does the dashboard update live?** Every 2 s it calls `/api/activity?since=<time of the newest
+  scan shown>` and only gets newer scan events (`scanned_at: {$gt: since}`, index on scanned_at).
 - **Where do the contact buttons get their data?** `/api/issues` joins `members`, so each loan
   row carries the borrower's phone and email. The page builds plain links: `tel:+91...`,
   `https://wa.me/91...?text=...` and `mailto:...?subject=...&body=...` with the due date, days
   late and fine so far (days late x Rs 2) already written into the message.
 - **Why is "Recent scans on this device" read from the database?** It used to be kept only in
   the page's memory, so a reload (or Android discarding the tab) emptied it even though the scans
-  were saved. Now `GET /api/scans/recent` reads this phone's rows from scan_logs. Two LEFT JOINs
-  (members ON rfid_uid, book_copies ON book_code, then books) turn the raw code into the
-  member's name or the book title; an unknown card / Book ID simply gives NULL.
+  were saved. Now `GET /api/scans/recent` reads this phone's events from MongoDB scan_events.
+  Each event already contains the member's name or the book title (embedded at scan time),
+  so no join is needed; an unknown card / Book ID simply has `member: null, copy: null`.
 - **Why separate Issue and Return buttons if the server can decide by itself?** The librarian
   says what they mean. In issue mode a copy that is already out is refused ("Use Return")
   instead of being returned by mistake, and in return mode a copy on the shelf is refused
   ("This book is not issued."). Both refusals change nothing in the database; they are only logged.
 - **Is the 60 s countdown on the page the real rule?** No, it only shows it. The server checks
-  the card tap time in scan_logs, so a slow phone or a changed clock cannot extend the window.
+  the card tap time in scan_events, so a slow phone or a changed clock cannot extend the window.
+
+## 6. MongoDB part (Atlas, database `library_mongo`)
+
+![MongoDB collections](docs/mongo-collections.png)
+
+### Why each piece of data lives where
+
+| data | database | why |
+|---|---|---|
+| members, books, book_copies, issues, fines, categories | **MySQL** | They reference each other (foreign keys), must obey rules across rows (one open loan per copy, borrow limit, fine only for a late loan) and change **together** in an issue / return **transaction** with row locks. That is exactly what a relational database is for. |
+| **scan_events** (every card tap / Book ID) | **MongoDB** | An **append-only event log**: written once, never joined into a transaction, grows forever. Each event stores a snapshot (member name, book title) so lists of scans need no join. Unknown cards are logged too, which a foreign key would forbid. |
+| **book_details** (description, keywords, edition, pages, language, reviews) | **MongoDB** | **Flexible, nested** data: long text, a list of keywords, a list of reviews (each an object). In MySQL that would be 3 extra tables (details, keywords, reviews) joined every time a book is opened; here it is **one document read by book_id**. A new field (say, "table of contents") needs no ALTER TABLE. |
+| **audit_log** (create / update / delete / reminder_sent) | **MongoDB** | `before` and `after` copies of rows from **any** table: the shape depends on the entity, so a fixed SQL table cannot hold it (it would become one JSON text column). Append-only, read newest-first per entity. |
+
+### Embedded vs referenced
+
+- **Embedded** (stored inside the same document): `book_details.reviews[]` (always shown with the
+  book, never on their own, bounded size), and the `member` / `copy` snapshot in each scan event
+  (the name *at the time of the scan* is the correct history even if the member is renamed later).
+- **Referenced** by id (like a foreign key, but checked by the application):
+  `book_details.book_id` -> MySQL `books.book_id` (1 : 1, enforced by a **unique index**),
+  `reviews[].member_id` -> MySQL `members`, `audit_log.entity_id` -> the MySQL row that changed.
+- Rule of thumb: embed what is read together and owned by the parent; reference what is shared
+  or changes on its own (members are shared by many books, so reviews store only id + name).
+
+### Cross-database consistency (there is no foreign key between two databases)
+
+- **Create a book** (`src/routes/books.js`): INSERT into MySQL first, then `insertOne` the details.
+  If MongoDB fails, the MySQL row is **deleted again** (a manual rollback / compensation), so no
+  book is left without details.
+- **Delete a book**: MySQL first. If FK RESTRICT refuses (the book has copies), nothing happens in
+  MongoDB either. Only after MySQL really deleted it is the details document deleted.
+- **Review**: the API checks the book and the member exist **in MySQL** before `$push`-ing the review.
+- **Audit entries** are written **after** the MySQL change succeeded. If MongoDB were down, the
+  MySQL change still stands and one history line is missing (logged on the server). A refused
+  change (e.g. duplicate name -> 409) writes no audit entry.
+- `npm run test:mongo` checks it: every MySQL book has details, no orphan details, every
+  reviewer exists in MySQL.
+
+### Validators ($jsonSchema, db/mongo_schema.js) - MongoDB's "CHECK constraints"
+
+`required` fields, `bsonType` (int, string, date, array, object), `enum` (scan_type, action,
+entity), `pattern` (Book ID 4 digits, device_id), `minimum` / `maximum` (rating **whole number
+1-5**, pages 1-5000). `validationLevel: strict, validationAction: error`: a bad document is
+**rejected** (error code 121), e.g. a review with rating 6 or 4.5, an event with action "teleport".
+
+### MongoDB indexes (proof in db/outputs/mongo_explain_before.txt / after.txt)
+
+| index | query | before -> after |
+|---|---|---|
+| scan_events `{device_id: 1, scanned_at: -1}` | 60 s issue window (every Book ID entered) + recent scans of a phone | SORT <- **COLLSCAN** 31 docs -> LIMIT <- FETCH <- **IXSCAN**, 0-5 docs, no SORT |
+| scan_events `{scanned_at: 1}` | daily footfall `$match` (last 7 days), dashboard polling | COLLSCAN -> IXSCAN on scanned_at |
+| book_details `{book_id: 1}` **unique** | open a book; one details doc per book | COLLSCAN 18 docs -> EXPRESS_IXSCAN 1 doc |
+| book_details **text** on description + keywords | book search by word ("transactions") | regex over every doc (COLLSCAN) -> TEXT_MATCH via the text index, 1 doc |
+| audit_log `{entity: 1, entity_id: 1, at: -1}` | History of one member / book, newest first | SORT <- COLLSCAN 28 docs -> IXSCAN 5 docs, no SORT |
+
+Same composite-index rule as MySQL: **equality fields first, then the range / sort field**.
+
+### The 7 aggregation pipelines (db/mongo_queries.js, results in db/outputs/mongo_results.txt)
+
+| # | report | stages to mention |
+|---|---|---|
+| M1 | daily footfall, last 7 days (moved here from SQL) | `$match` (date range) -> `$group` by `$dateToString` (IST day), `$addToSet` = COUNT(DISTINCT), `$cond` sums -> `$project` -> `$sort` |
+| M2 | scans per result | `$group` by action, `$sum`, `$max` -> `$sort` |
+| M3 | top-rated books | **`$unwind` reviews** -> `$group` `$avg` rating -> `$match` >= 2 reviews (like HAVING) -> `$sort` -> `$limit` |
+| M4 | most used keywords | `$unwind` keywords -> `$group` count -> `$sort` -> `$limit` |
+| M5 | most active members at the desk | `$match` member not null -> `$group` by the embedded member.member_id |
+| M6 | reminders sent per member | `$match` action reminder_sent on audit_log -> `$group`, `$addToSet` channels |
+| M7 | book popularity: reviews vs desk scans | **`$lookup`** book_details -> scan_events (like a LEFT JOIN on copy.book_id), `$size`, `$avg` |
+
+SQL <-> pipeline: WHERE = `$match`, GROUP BY = `$group`, HAVING = `$match` after `$group`,
+ORDER BY = `$sort`, LIMIT = `$limit`, JOIN = `$lookup`, SELECT list = `$project`.
+Book titles in M3 / M7 come from MySQL: the app runs one `SELECT ... WHERE book_id IN (...)`
+after the pipeline (a join done by the application, because the title lives in the other database).
+
+### Quick answers (MongoDB)
+
+- **Why not put everything in MongoDB?** Loans and fines need multi-row rules and transactions
+  with foreign keys; MySQL gives those for free and the issue / return code stays simple.
+- **Why not put everything in MySQL?** Reviews and keywords would need extra tables and joins,
+  the audit log has a different shape per table, and the scan log is an endless append-only
+  stream. Documents fit these better and can change shape without ALTER TABLE.
+- **Is a scan in MongoDB and a loan in MySQL consistent?** The loan (MySQL) is the truth; the
+  scan event is the log of what was tried. The event is written first (`pending`) and updated
+  with the result, so even a failed scan is visible.
+- **One MongoClient?** `src/mongo.js` connects once at start-up (pool of 5); every route reuses it.
+  It is closed when the server stops (SIGINT / SIGTERM), like `pool.end()` for MySQL.

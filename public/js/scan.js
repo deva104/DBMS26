@@ -3,7 +3,7 @@
 //         step 2 Book ID within 60 s                      -> POST /api/scan {book_code, device_id, mode: 'issue'}
 // RETURN: Book ID only                                    -> POST /api/scan {book_code, device_id, mode: 'return'}
 // CHECK : GET /api/copies/code/:code (read only - nothing is logged or changed)
-// The 60-second rule is checked by the SERVER from scan_logs; the countdown here only shows it.
+// The 60-second rule is checked by the SERVER from MongoDB scan_events; the countdown here only shows it.
 
 const $ = (id) => document.getElementById(id);
 const WINDOW_SECONDS = 60;
@@ -38,7 +38,7 @@ async function sendScan(body) {
   try {
     return await api('/api/scan', { method: 'POST', body: body });
   } finally {
-    loadRecent(); // the list below comes from scan_logs, so refresh it after every scan
+    loadRecent(); // the list below comes from scan_events (MongoDB), so refresh it after every scan
   }
 }
 
@@ -249,7 +249,7 @@ $('checkForm').addEventListener('submit', async (e) => {
         `<dt>With</dt><dd>${esc(c.borrower)} (PRN ${esc(c.prn)})</dd>` +
         `<dt>Due date</dt><dd>${indianDate(c.due_date)}` +
         (late ? ` <span class="late">${c.days_late} days late, fine so far ${rs(c.days_late * 2)}</span>` : '') +
-        '</dd></dl>' + contactLinks({ name: c.borrower, phone: c.phone, email: c.email, title: c.title, code: c.book_code, due: c.due_date, daysLate: c.days_late });
+        '</dd></dl>' + contactLinks({ memberId: c.member_id, name: c.borrower, phone: c.phone, email: c.email, title: c.title, code: c.book_code, due: c.due_date, daysLate: c.days_late });
     } else {
       html += '</dl>';
     }
@@ -259,7 +259,7 @@ $('checkForm').addEventListener('submit', async (e) => {
   }
 });
 
-// ---------- recent scans of THIS device (from scan_logs, survives a reload) ----------
+// ---------- recent scans of THIS device (from MongoDB scan_events, survives a reload) ----------
 function scannedWhat(r) {
   if (r.member_name) return twoLines(r.member_name, 'Card ' + r.scanned_code);
   if (r.book_title) return twoLines(r.book_title, 'Book ID ' + r.scanned_code);

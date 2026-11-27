@@ -1,28 +1,33 @@
-%% Architecture - Library Management System with RFID
+%% Architecture - Library Management System with RFID (MySQL + MongoDB)
 %% RFID = member cards only. Books have no stickers: the librarian types the 4-digit Book ID.
 %% Render: npx -p @mermaid-js/mermaid-cli mmdc -i docs/architecture.mmd -o docs/architecture.png
 flowchart LR
     card["Member card<br/>NTAG213 RFID<br/>(UID = identity)"]
     bookid["Book<br/>4-digit Book ID written<br/>inside the cover (no sticker)"]
-    phone["Android phone - Chrome<br/>scan.html<br/>Step 1: Web NFC NDEFReader<br/>UID = event.serialNumber<br/>Step 2: Book ID number box"]
-    dash["Librarian PC browser<br/>dashboard.html, members,<br/>books, reports"]
+    phone["Android phone - Chrome<br/>Issue / Return page<br/>Step 1: Web NFC NDEFReader<br/>UID = event.serialNumber<br/>Step 2: Book ID number box"]
+    dash["Librarian PC browser<br/>Dashboard, Members,<br/>Books, Reports"]
 
     subgraph render["Render free web service - Node.js + Express (HTTPS)"]
         direction TB
-        scan["Scan handler<br/>POST /api/scan<br/>{uid} or {book_code}<br/>1. insert scan_logs row"]
-        circ["Circulation logic<br/>card check / 60 s window<br/>ISSUE + RETURN transactions<br/>fine Rs 2 per late day"]
-        crud["CRUD + reports<br/>/api/members /api/books<br/>/api/copies /api/categories<br/>/api/reports/:name"]
-        act["/api/activity?since=<br/>/api/issues /api/fines"]
+        scan["Scan handler<br/>POST /api/scan<br/>1. insert scan event<br/>3. save the result on it"]
+        circ["Circulation logic<br/>borrow rules, 60 s window<br/>ISSUE + RETURN transactions<br/>fine Rs 2 per late day"]
+        crud["CRUD + reports<br/>members, books, copies,<br/>categories, reviews,<br/>13 reports"]
+        act["Dashboard + history<br/>/api/activity /api/issues<br/>/api/audit /api/reminders"]
         scan --> circ
     end
 
-    db[("Aiven MySQL 8<br/>7 tables, SSL<br/>mysql2 pool")]
+    mysql[("Aiven MySQL 8<br/>6 tables: categories, books,<br/>book_copies, members,<br/>issues, fines<br/>FK + CHECK + transactions")]
+    mongo[("MongoDB Atlas 8<br/>3 collections:<br/>scan_events, book_details,<br/>audit_log<br/>$jsonSchema validators")]
 
     card -- "tap (NFC)" --> phone
     bookid -- "librarian types it" --> phone
-    phone -- "HTTPS JSON {uid | book_code, device_id}" --> scan
+    phone -- "HTTPS JSON {uid | book_code, device_id, mode}" --> scan
     dash -- "forms: GET / POST / PUT / DELETE" --> crud
     dash -- "polls every 2 s" --> act
-    circ -- "SQL (prepared statements)" --> db
-    crud -- "SQL" --> db
-    act -- "SQL" --> db
+
+    scan -- "insertOne / updateOne<br/>60 s window: find latest card tap" --> mongo
+    circ -- "SQL transactions<br/>(issues, book_copies, fines)" --> mysql
+    crud -- "SQL (prepared statements)" --> mysql
+    crud -- "book_details + audit_log<br/>aggregation pipelines" --> mongo
+    act -- "counts, loans (SQL)" --> mysql
+    act -- "scan events, history" --> mongo

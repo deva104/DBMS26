@@ -18,7 +18,7 @@
 
 <main>
   <h1>Reports</h1>
-  <p class="lead">Ready-made reports on the library data. Each one is a single SQL query from db/queries.sql.</p>
+  <p class="lead">Ready-made reports. MySQL reports are SQL queries (db/queries.sql); MongoDB reports are aggregation pipelines (db/mongo_queries.js).</p>
 
   <section class="card">
     <form id="reportForm" novalidate>
@@ -43,7 +43,7 @@
     <div id="result"></div>
     <p class="count" id="rowCount"></p>
     <details class="or">
-      <summary>Show SQL</summary>
+      <summary>Show query</summary>
       <p class="small" id="notes"></p>
       <pre id="sql"></pre>
     </details>

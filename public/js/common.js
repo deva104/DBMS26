@@ -68,7 +68,7 @@ function statusBadge(status) {
   return badge(text, colour);
 }
 
-// scan_logs.action -> plain English badge (never show "member_ready" to people)
+// scan_events.action -> plain English badge (never show "member_ready" to people)
 const ACTION_BADGES = {
   member_ready: ['Card OK', 'green'],
   issue: ['Issued', 'blue'],
@@ -200,7 +200,8 @@ function wireSearch(form, input, fn) {
 // ---------- contact a borrower ----------
 
 // Call / WhatsApp / Email links for the borrower of a book that is out.
-// b = { name, phone, email, title, code, due, daysLate }
+// b = { memberId, name, phone, email, title, code, due, daysLate }
+// Each link first tells the server (POST /api/reminders -> MongoDB audit_log), then opens.
 function contactLinks(b) {
   if (!b.name) return '';
   const due = indianDate(b.due);
@@ -211,13 +212,73 @@ function contactLinks(b) {
     : `Hello ${b.name}, a reminder that the library book "${b.title}" (Book ID ${b.code}) ` +
       `is due on ${due}. Please return it on time. - MITAoE Library`;
   const subject = late ? `Overdue library book: ${b.title}` : `Library book due on ${due}`;
+  const data = `data-member="${esc(b.memberId || '')}" data-code="${esc(b.code)}" data-title="${esc(b.title)}" data-late="${Number(b.daysLate) || 0}" onclick="logReminder(this)"`;
   let html = '<span class="nowrap">';
   if (b.phone) {
-    html += `<a class="btn btn-small" href="tel:+91${esc(b.phone)}">Call</a> `;
-    html += `<a class="btn btn-small" href="https://wa.me/91${esc(b.phone)}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">WhatsApp</a> `;
+    html += `<a class="btn btn-small" data-channel="call" ${data} href="tel:+91${esc(b.phone)}">Call</a> `;
+    html += `<a class="btn btn-small" data-channel="whatsapp" ${data} href="https://wa.me/91${esc(b.phone)}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">WhatsApp</a> `;
   }
   if (b.email) {
-    html += `<a class="btn btn-small" href="mailto:${esc(b.email)}?subject=${encodeURIComponent(subject)}&amp;body=${encodeURIComponent(msg)}">Email</a>`;
+    html += `<a class="btn btn-small" data-channel="email" ${data} href="mailto:${esc(b.email)}?subject=${encodeURIComponent(subject)}&amp;body=${encodeURIComponent(msg)}">Email</a>`;
   }
   return html + '</span>';
+}
+
+// Save "reminder sent" in the audit log. keepalive lets the request finish even
+// though the browser is already opening the phone / WhatsApp / mail app.
+function logReminder(link) {
+  const d = link.dataset;
+  if (!d.member) return;
+  fetch('/api/reminders', {
+    method: 'POST',
+    keepalive: true,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ member_id: Number(d.member), channel: d.channel, book_code: d.code, title: d.title, days_late: Number(d.late) }),
+  }).catch(() => {}); // never stop the call / message because of this
+}
+
+// ---------- History (MongoDB audit_log) ----------
+
+const AUDIT_BADGES = {
+  create: ['Created', 'green'],
+  update: ['Changed', 'blue'],
+  delete: ['Deleted', 'red'],
+  reminder_sent: ['Reminder sent', 'amber'],
+};
+const CHANNELS = { call: 'Phone call', whatsapp: 'WhatsApp', email: 'Email' };
+
+// One audit entry in plain words, e.g. "status: active -> blocked"
+function auditDetails(a) {
+  const before = a.before || {};
+  const after = a.after || {};
+  if (a.action === 'reminder_sent') {
+    return (CHANNELS[after.channel] || after.channel) + (after.book_code ? ' about Book ID ' + after.book_code : '') +
+      (after.days_late ? ` (${after.days_late} days late)` : '');
+  }
+  if (after.review) return `Review: ${after.review.rating} of 5 stars by ${after.review.name}`;
+  if (a.action === 'create') return 'Added' + (after.name ? ': ' + after.name : after.title ? ': ' + after.title : '');
+  if (a.action === 'delete') return 'Removed';
+  const changes = Object.keys(after)
+    .filter((k) => k in before && String(before[k] ?? '') !== String(after[k] ?? ''))
+    .map((k) => `${k.replace(/_/g, ' ')}: ${before[k] ?? '-'} -> ${after[k] ?? '-'}`);
+  return changes.length ? changes.join('; ') : 'Saved (no visible field changed)';
+}
+
+function historyTable(rows) {
+  return makeTable(
+    rows,
+    [
+      [(a) => `<span class="nowrap">${esc(indianDate(a.at))} ${esc(String(a.at).slice(11, 16))}</span>`, 'When'],
+      [(a) => badge(...(AUDIT_BADGES[a.action] || [a.action, 'grey'])), 'What'],
+      [(a) => esc(auditDetails(a)), 'Details'],
+    ],
+    null,
+    'No changes recorded yet.'
+  );
+}
+
+// 4.5 -> "4.5 of 5 (12 reviews)"
+function ratingText(avg, count) {
+  if (!count) return 'No reviews yet';
+  return `${avg} of 5 (${count} ${count === 1 ? 'review' : 'reviews'})`;
 }

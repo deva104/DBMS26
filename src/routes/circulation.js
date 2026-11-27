@@ -1,6 +1,7 @@
 // Circulation lists: /api/issues and /api/fines (+ paying a fine)
 const router = require('express').Router();
 const { pool } = require('../db');
+const { audit } = require('../mongo');
 const { httpError, toId } = require('../helpers');
 
 // Fixed WHERE clauses chosen by ?status= (never built from user text).
@@ -70,8 +71,17 @@ router.post('/fines/:id/pay', async (req, res) => {
     if (rows.length === 0) throw httpError(404, 'Fine not found');
     throw httpError(409, 'This fine is already paid');
   }
-  const [[fine]] = await pool.execute('SELECT fine_id, issue_id, amount, status, paid_on FROM fines WHERE fine_id = ?', [id]);
-  res.json({ message: `Fine of Rs ${fine.amount} paid`, fine });
+  const [[fine]] = await pool.execute(
+    `SELECT f.fine_id, f.issue_id, f.amount, f.status, f.paid_on, i.member_id, m.name AS member_name
+     FROM fines f JOIN issues i ON i.issue_id = f.issue_id JOIN members m ON m.member_id = i.member_id
+     WHERE f.fine_id = ?`,
+    [id]
+  );
+  const amount = Number(fine.amount);
+  await audit('fine', id, 'update',
+    { status: 'unpaid', amount, member_id: fine.member_id },
+    { status: 'paid', amount, member_id: fine.member_id, member_name: fine.member_name, paid_on: fine.paid_on });
+  res.json({ message: `Fine of Rs ${amount} paid`, fine });
 });
 
 module.exports = router;

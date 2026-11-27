@@ -1,5 +1,6 @@
-%% ER diagram - Library Management System with RFID
+%% ER diagram - Library Management System with RFID - the MySQL part (6 tables)
 %% RFID = member cards only; book copies use a typed 4-digit Book ID (book_code).
+%% The scan log, book details / reviews and the audit log are in MongoDB: docs/mongo-collections.mmd
 %% Render: npx -p @mermaid-js/mermaid-cli mmdc -i docs/er-diagram.mmd -o docs/er-diagram.png
 erDiagram
     CATEGORIES ||--o{ BOOKS : "classifies"
@@ -7,15 +8,13 @@ erDiagram
     BOOK_COPIES ||--o{ ISSUES : "is lent in"
     MEMBERS ||--o{ ISSUES : "borrows in"
     ISSUES ||--o| FINES : "late return creates"
-    MEMBERS |o..o{ SCAN_LOGS : "card tapped (scanned_code = rfid_uid, no FK)"
-    BOOK_COPIES |o..o{ SCAN_LOGS : "Book ID typed (scanned_code = book_code, no FK)"
 
     CATEGORIES {
         int category_id PK
         varchar name UK "NOT NULL"
     }
     BOOKS {
-        int book_id PK
+        int book_id PK "also the key of MongoDB book_details"
         varchar isbn UK
         varchar title "NOT NULL"
         varchar author "NOT NULL"
@@ -33,7 +32,7 @@ erDiagram
     }
     MEMBERS {
         int member_id PK
-        varchar prn UK
+        varchar prn UK "CHECK student PRN format"
         varchar name "NOT NULL"
         varchar email UK
         varchar phone "CHECK 10 digits"
@@ -59,13 +58,4 @@ erDiagram
         decimal amount "Rs 2 x days late"
         enum status "unpaid | paid"
         datetime paid_on "NULL until paid"
-    }
-    SCAN_LOGS {
-        int log_id PK
-        varchar scanned_code "card UID or Book ID"
-        varchar device_id "which phone or desk"
-        enum scan_type "member | book | unknown"
-        varchar action "member_ready issue return info ..."
-        varchar message
-        datetime scanned_at "DEFAULT CURRENT_TIMESTAMP"
     }

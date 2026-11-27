@@ -1,7 +1,11 @@
 // /api/members - CRUD for library members (students and faculty)
 const router = require('express').Router();
 const { pool } = require('../db');
+const { audit } = require('../mongo');
 const { httpError, toId, text, int, oneOf, normalizeUid } = require('../helpers');
+
+// the columns copied into audit_log "before" / "after"
+const MEMBER_COLS = 'prn, name, email, phone, department, member_type, rfid_uid, max_books, status';
 
 // Student PRN = 4-digit admission year + '01070' + roll number 001-199 (e.g. 202401070086).
 // Same rule as the CHECK constraint chk_members_prn in schema.sql.
@@ -89,6 +93,7 @@ router.post('/', async (req, res) => {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [m.prn, m.name, m.email, m.phone, m.department, m.member_type, m.rfid_uid, m.max_books, m.status]
   );
+  await audit('member', result.insertId, 'create', null, m);
   res.status(201).json({ member_id: result.insertId, ...m });
 });
 
@@ -96,6 +101,8 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
   const id = toId(req.params.id);
   const m = readMember(req.body);
+  const [old] = await pool.execute(`SELECT ${MEMBER_COLS} FROM members WHERE member_id = ?`, [id]);
+  if (old.length === 0) throw httpError(404, 'Member not found');
   const [result] = await pool.execute(
     `UPDATE members SET prn = ?, name = ?, email = ?, phone = ?, department = ?,
             member_type = ?, rfid_uid = ?, max_books = ?, status = ?
@@ -103,14 +110,17 @@ router.put('/:id', async (req, res) => {
     [m.prn, m.name, m.email, m.phone, m.department, m.member_type, m.rfid_uid, m.max_books, m.status, id]
   );
   if (result.affectedRows === 0) throw httpError(404, 'Member not found');
+  await audit('member', id, 'update', old[0], m);
   res.json({ member_id: id, ...m });
 });
 
 // DELETE /api/members/:id  (blocked by FK RESTRICT if the member ever borrowed)
 router.delete('/:id', async (req, res) => {
   const id = toId(req.params.id);
-  const [result] = await pool.execute('DELETE FROM members WHERE member_id = ?', [id]);
-  if (result.affectedRows === 0) throw httpError(404, 'Member not found');
+  const [old] = await pool.execute(`SELECT ${MEMBER_COLS} FROM members WHERE member_id = ?`, [id]);
+  if (old.length === 0) throw httpError(404, 'Member not found');
+  await pool.execute('DELETE FROM members WHERE member_id = ?', [id]); // FK RESTRICT may refuse
+  await audit('member', id, 'delete', old[0], null);
   res.json({ deleted: true, member_id: id });
 });
 

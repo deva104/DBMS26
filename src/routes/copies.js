@@ -2,6 +2,7 @@
 // Each copy has a 4-digit Book ID (book_code) written inside its cover - no RFID sticker.
 const router = require('express').Router();
 const { pool } = require('../db');
+const { audit } = require('../mongo');
 const { httpError, toId, text, bookCode } = require('../helpers');
 
 // Copy + book + (only if the copy is out) the open loan and the borrower's contact details.
@@ -84,14 +85,16 @@ router.post('/', async (req, res) => {
     'INSERT INTO book_copies (book_id, book_code, shelf_location, status) VALUES (?, ?, ?, ?)',
     [bookId, code, shelf, status]
   );
-  res.status(201).json({ copy_id: result.insertId, book_id: bookId, book_code: code, shelf_location: shelf, status });
+  const created = { book_id: bookId, book_code: code, shelf_location: shelf, status };
+  await audit('copy', result.insertId, 'create', null, created);
+  res.status(201).json({ copy_id: result.insertId, ...created });
 });
 
 // PUT /api/copies/:id  { book_id, book_code, shelf_location, status }
 router.put('/:id', async (req, res) => {
   const id = toId(req.params.id);
   const body = req.body || {};
-  const [found] = await pool.execute('SELECT status FROM book_copies WHERE copy_id = ?', [id]);
+  const [found] = await pool.execute('SELECT book_id, book_code, shelf_location, status FROM book_copies WHERE copy_id = ?', [id]);
   if (found.length === 0) throw httpError(404, 'Copy not found');
   const current = found[0].status;
 
@@ -108,14 +111,18 @@ router.put('/:id', async (req, res) => {
     'UPDATE book_copies SET book_id = ?, book_code = ?, shelf_location = ?, status = ? WHERE copy_id = ?',
     [bookId, code, shelf, status, id]
   );
-  res.json({ copy_id: id, book_id: bookId, book_code: code, shelf_location: shelf, status });
+  const after = { book_id: bookId, book_code: code, shelf_location: shelf, status };
+  await audit('copy', id, 'update', found[0], after);
+  res.json({ copy_id: id, ...after });
 });
 
 // DELETE /api/copies/:id  (blocked by FK RESTRICT if the copy was ever issued)
 router.delete('/:id', async (req, res) => {
   const id = toId(req.params.id);
-  const [result] = await pool.execute('DELETE FROM book_copies WHERE copy_id = ?', [id]);
-  if (result.affectedRows === 0) throw httpError(404, 'Copy not found');
+  const [old] = await pool.execute('SELECT book_id, book_code, shelf_location, status FROM book_copies WHERE copy_id = ?', [id]);
+  if (old.length === 0) throw httpError(404, 'Copy not found');
+  await pool.execute('DELETE FROM book_copies WHERE copy_id = ?', [id]); // FK RESTRICT may refuse
+  await audit('copy', id, 'delete', old[0], null);
   res.json({ deleted: true, copy_id: id });
 });
 

@@ -1,5 +1,6 @@
 -- =====================================================================
--- queries.sql  -  the 7 report queries
+-- queries.sql  -  the 6 SQL report queries (MySQL)
+-- (Daily footfall moved to MongoDB with the scan log: see db/mongo_queries.js)
 -- Used in two places:
 --   * npm run db:queries  runs them all and saves db/outputs/query_results.txt
 --   * GET /api/reports/<name>  (the website's Reports page) runs one of them
@@ -84,22 +85,7 @@ WHERE status = 'paid'
 GROUP BY DATE_FORMAT(paid_on, '%Y-%m')
 ORDER BY month;
 
--- Q6 daily_footfall: Daily footfall from scan_logs (last 7 days)
--- Footfall = different members who tapped their card that day
--- (member scans store the card UID in scanned_code; book scans store the Book ID).
--- SUM(condition) counts rows where the condition is true.
-SELECT DATE(scanned_at)                                          AS day,
-       COUNT(*)                                                  AS total_scans,
-       COUNT(DISTINCT CASE WHEN scan_type = 'member' THEN scanned_code END) AS members_visited,
-       SUM(action = 'issue')                                     AS issues,
-       SUM(action = 'return')                                    AS returns,
-       SUM(action IN ('rejected', 'unregistered'))               AS refused
-FROM scan_logs
-WHERE scanned_at >= CURDATE() - INTERVAL 7 DAY
-GROUP BY DATE(scanned_at)
-ORDER BY day;
-
--- Q7 zero_available: Titles with zero available copies
+-- Q6 zero_available: Titles with zero available copies
 -- Every copy is issued or lost (or the title has no copies at all).
 -- HAVING filters groups after GROUP BY; COALESCE turns NULL (no copies) into 0.
 SELECT b.book_id,

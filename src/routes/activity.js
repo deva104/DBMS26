@@ -1,24 +1,24 @@
-// GET /api/activity?since=<log_id>  - polled by the dashboard every 2 seconds.
-// Returns scans newer than "since" plus the headline counts.
+// GET /api/activity?since=<time of the newest scan already shown>
+// Polled by the dashboard every 2 seconds. Returns:
+//   logs   - scans newer than "since" (MongoDB scan_events, index on scanned_at)
+//   counts - the headline numbers (MySQL, one row of scalar subqueries)
 const router = require('express').Router();
 const { pool } = require('../db');
+const { mongo, istString } = require('../mongo');
 const { httpError } = require('../helpers');
 
 router.get('/', async (req, res) => {
-  const since = Number(req.query.since || 0);
-  if (!Number.isInteger(since) || since < 0) throw httpError(400, 'since must be a log_id (0 or more)');
+  const since = String(req.query.since || '').trim();
+  const filter = { action: { $ne: 'pending' } }; // a scan still being processed shows up next time
+  if (since) {
+    const sinceDate = new Date(since);
+    if (Number.isNaN(sinceDate.getTime())) throw httpError(400, 'since must be a time like 2026-11-28T10:15:00.000Z');
+    filter.scanned_at = { $gt: sinceDate };
+  }
 
-  // newest scans after the last one the dashboard has already seen
-  const [logs] = await pool.execute(
-    `SELECT log_id, scanned_code, device_id, scan_type, action, message, scanned_at
-     FROM scan_logs
-     WHERE log_id > ?
-     ORDER BY log_id DESC
-     LIMIT 20`,
-    [since]
-  );
+  // newest scans after the last one the dashboard has already seen (max 20)
+  const events = await mongo().collection('scan_events').find(filter).sort({ scanned_at: -1 }).limit(20).toArray();
 
-  // dashboard numbers, one row of scalar subqueries
   const [[counts]] = await pool.execute(
     `SELECT (SELECT COUNT(*) FROM members)                                  AS members,
             (SELECT COUNT(*) FROM books)                                    AS books,
@@ -27,13 +27,23 @@ router.get('/', async (req, res) => {
             (SELECT COUNT(*) FROM issues
               WHERE return_date IS NULL AND due_date < CURDATE())           AS overdue,
             (SELECT COUNT(*) FROM fines WHERE status = 'unpaid')            AS unpaid_fines,
-            (SELECT COALESCE(SUM(amount), 0) FROM fines WHERE status = 'unpaid') AS unpaid_amount,
-            (SELECT COALESCE(MAX(log_id), 0) FROM scan_logs)                AS last_id`
+            (SELECT COALESCE(SUM(amount), 0) FROM fines WHERE status = 'unpaid') AS unpaid_amount`
   );
 
-  const lastId = counts.last_id;
-  delete counts.last_id;
-  res.json({ last_id: lastId, logs, counts });
+  res.json({
+    // the dashboard sends this back as ?since= next time
+    last_at: events.length ? events[0].scanned_at.toISOString() : since || null,
+    logs: events.map((e) => ({
+      event_id: String(e._id),
+      scanned_code: e.scanned_code,
+      device_id: e.device_id,
+      scan_type: e.scan_type,
+      action: e.action,
+      message: e.message,
+      scanned_at: istString(e.scanned_at),
+    })),
+    counts,
+  });
 });
 
 module.exports = router;

@@ -1,5 +1,5 @@
 // npm run db:queries
-// Runs the 7 report queries from db/queries.sql against Aiven and saves the
+// Runs the 6 SQL report queries from db/queries.sql against Aiven and saves the
 // results as readable tables in db/outputs/query_results.txt.
 const fs = require('fs');
 const path = require('path');

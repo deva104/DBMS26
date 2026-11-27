@@ -11,12 +11,15 @@ let copies = [];
 let currentBook = null; // book shown in the detail box
 
 // A server error message -> the form field it is about (shown under that field).
-const BOOK_RULES = [[/isbn/i, 'isbn'], [/title/i, 'title'], [/author/i, 'author'], [/year/i, 'pub_year'], [/categor/i, 'category_id'], [/publisher/i, 'publisher']];
+const BOOK_RULES = [
+  [/keyword/i, 'keywords'], [/pages/i, 'pages'], [/description/i, 'description'], [/edition/i, 'edition'], [/language/i, 'language'],
+  [/isbn/i, 'isbn'], [/title/i, 'title'], [/author/i, 'author'], [/year/i, 'pub_year'], [/categor/i, 'category_id'], [/publisher/i, 'publisher'],
+];
 const COPY_RULES = [[/Book ID|book_code/i, 'book_code'], [/shelf/i, 'shelf_location'], [/issue|status/i, 'status']];
 
 // Call / WhatsApp / Email links for a copy that is out (row from /api/copies).
 function borrowerLinks(c) {
-  return contactLinks({ name: c.borrower, phone: c.phone, email: c.email, title: c.title, code: c.book_code, due: c.due_date, daysLate: c.days_late });
+  return contactLinks({ memberId: c.member_id, name: c.borrower, phone: c.phone, email: c.email, title: c.title, code: c.book_code, due: c.due_date, daysLate: c.days_late });
 }
 // "Overdue" instead of "Issued" when the copy is out and late
 function copyStatus(c) {
@@ -86,7 +89,7 @@ async function showCopyMatch(q) {
 wireSearch(document.getElementById('searchForm'), searchInput, search);
 
 // ---------- one book with its copies ----------
-async function viewBook(bookId) {
+async function viewBook(bookId, scroll = true) {
   const [book, list] = await Promise.all([api('/api/books/' + bookId), api('/api/copies?book_id=' + bookId)]);
   currentBook = book;
   copies = list;
@@ -98,7 +101,16 @@ async function viewBook(bookId) {
     `<dt>ISBN</dt><dd>${esc(book.isbn)}</dd>` +
     `<dt>Publisher</dt><dd>${esc(book.publisher || '-')}${book.pub_year ? ', ' + book.pub_year : ''}</dd>` +
     `<dt>Category</dt><dd>${esc(book.category)}</dd>` +
-    `<dt>Copies</dt><dd>${available} of ${copies.length} available</dd>`;
+    `<dt>Copies</dt><dd>${available} of ${copies.length} available</dd>` +
+    // from MongoDB book_details:
+    `<dt>Edition</dt><dd>${esc(book.details.edition || '-')}${book.details.pages ? ', ' + book.details.pages + ' pages' : ''}${book.details.language ? ', ' + esc(book.details.language) : ''}</dd>` +
+    `<dt>Rating</dt><dd>${ratingText(book.details.avg_rating, book.details.reviews.length)}</dd>`;
+  document.getElementById('detailDescription').textContent = book.details.description || 'No description yet.';
+  document.getElementById('detailKeywords').innerHTML = book.details.keywords.length
+    ? 'Keywords: ' + book.details.keywords.map((k) => badge(k, 'grey')).join(' ')
+    : '';
+  showReviews(book.details);
+  loadBookHistory(book.book_id);
   document.getElementById('copies').innerHTML = makeTable(
     copies,
     [
@@ -115,7 +127,59 @@ async function viewBook(bookId) {
   copyForm.hidden = true;
   formCard.hidden = true;
   detail.hidden = false;
-  detail.scrollIntoView();
+  if (scroll) detail.scrollIntoView();
+}
+
+// ---------- reviews (embedded in MongoDB book_details) ----------
+function showReviews(d) {
+  document.getElementById('ratingText').textContent = 'Average: ' + ratingText(d.avg_rating, d.reviews.length);
+  document.getElementById('reviews').innerHTML = makeTable(
+    d.reviews,
+    [
+      ['name', 'Member'],
+      [(r) => `<span class="nowrap">${r.rating} of 5</span>`, 'Rating'],
+      [(r) => esc(r.comment || '-'), 'Comment'],
+      [(r) => dateCell(r.date), 'Date'],
+    ],
+    null,
+    'No reviews yet. Add the first one below.'
+  );
+}
+
+const reviewForm = document.getElementById('reviewForm');
+reviewForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  clearErrors(reviewForm);
+  const data = formData(reviewForm);
+  try {
+    await api('/api/books/' + currentBook.book_id + '/reviews', {
+      method: 'POST',
+      body: { member_id: Number(data.member_id), rating: Number(data.rating), comment: data.comment },
+    });
+    reviewForm.reset();
+    await viewBook(currentBook.book_id, false);
+    say(reviewForm.querySelector('.form-msg'), 'Review saved.');
+  } catch (err) {
+    say(reviewForm.querySelector('.form-msg'), err.message, true);
+  }
+});
+
+async function loadMemberOptions() {
+  const members = await api('/api/members');
+  document.getElementById('r_member').innerHTML = members
+    .map((m) => `<option value="${m.member_id}">${esc(m.name)} (${esc(m.prn)})</option>`)
+    .join('');
+}
+
+// ---------- history (MongoDB audit_log) ----------
+async function loadBookHistory(bookId) {
+  const box = document.getElementById('bookHistory');
+  box.innerHTML = '<p class="empty">Loading...</p>';
+  try {
+    box.innerHTML = historyTable(await api('/api/audit?entity=book&entity_id=' + bookId));
+  } catch (err) {
+    box.innerHTML = '<p class="err">' + esc(err.message) + '</p>';
+  }
 }
 
 document.getElementById('detailClose').addEventListener('click', () => {
@@ -197,7 +261,8 @@ async function deleteCopy(id) {
 function openBookForm(book) {
   bookForm.reset();
   clearErrors(bookForm);
-  if (book) fillForm(bookForm, book);
+  // the details (description, keywords, ...) come from MongoDB, inside book.details
+  if (book) fillForm(bookForm, { ...book, ...(book.details || {}), keywords: ((book.details || {}).keywords || []).join(', ') });
   else bookForm.elements.book_id.value = '';
   document.getElementById('formTitle').textContent = book ? 'Edit book: ' + book.title : 'Add book';
   detail.hidden = true;
@@ -210,8 +275,8 @@ document.getElementById('cancelBtn').addEventListener('click', () => {
   formCard.hidden = true;
 });
 
-function editBook(id) {
-  openBookForm(books.find((b) => b.book_id === id));
+async function editBook(id) {
+  openBookForm(await api('/api/books/' + id)); // full book incl. its MongoDB details
 }
 
 bookForm.addEventListener('submit', async (e) => {
@@ -291,4 +356,5 @@ async function deleteCategory(id) {
 }
 
 loadCategories();
+loadMemberOptions();
 search('');

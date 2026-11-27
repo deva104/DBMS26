@@ -1,5 +1,5 @@
 Results of db/queries.sql
-Generated: 27/11/2026, 11:29:34 pm IST
+Generated: 28/11/2026, 1:27:04 am IST
 Q4 is run for member_id = 1
 
 ==============================================================================
@@ -26,10 +26,10 @@ ORDER BY days_late DESC;
 +----------+--------------+------------+--------------------------------------+-----------+------------+------------+-----------+-------------+
 | issue_id | member       | department | title                                | book_code | issued_on  | due_date   | days_late | fine_due_rs |
 +----------+--------------+------------+--------------------------------------+-----------+------------+------------+-----------+-------------+
-| 7        | Yash Shinde  | Mech       | Signals and Systems (2nd Ed.)        | 1015      | 2026-10-18 | 2026-11-01 | 26        | 52          |
-| 13       | Priya Joshi  | IT         | Computer Networks (5th Ed.)          | 1008      | 2026-11-02 | 2026-11-16 | 11        | 22          |
-| 15       | Isha Bhosale | CS         | Introduction to Algorithms (3rd Ed.) | 1007      | 2026-11-07 | 2026-11-21 | 6         | 12          |
-| 16       | Omkar Jadhav | Civil      | Surveying Vol. I                     | 1021      | 2026-11-09 | 2026-11-23 | 4         | 8           |
+| 7        | Yash Shinde  | Mech       | Signals and Systems (2nd Ed.)        | 1015      | 2026-10-19 | 2026-11-02 | 26        | 52          |
+| 13       | Priya Joshi  | IT         | Computer Networks (5th Ed.)          | 1008      | 2026-11-03 | 2026-11-17 | 11        | 22          |
+| 15       | Isha Bhosale | CS         | Introduction to Algorithms (3rd Ed.) | 1007      | 2026-11-08 | 2026-11-22 | 6         | 12          |
+| 16       | Omkar Jadhav | Civil      | Surveying Vol. I                     | 1021      | 2026-11-10 | 2026-11-24 | 4         | 8           |
 +----------+--------------+------------+--------------------------------------+-----------+------------+------------+-----------+-------------+
 4 rows
 
@@ -112,8 +112,8 @@ ORDER BY i.due_date;
 +----------------+--------------------------------------+-----------+------------+------------+---------+
 | member         | title                                | book_code | issued_on  | due_date   | state   |
 +----------------+--------------------------------------+-----------+------------+------------+---------+
-| Aarav Kulkarni | Database System Concepts (7th Ed.)   | 1001      | 2026-11-22 | 2026-12-06 | on time |
-| Aarav Kulkarni | Introduction to Algorithms (3rd Ed.) | 1006      | 2026-11-24 | 2026-12-08 | on time |
+| Aarav Kulkarni | Database System Concepts (7th Ed.)   | 1001      | 2026-11-23 | 2026-12-07 | on time |
+| Aarav Kulkarni | Introduction to Algorithms (3rd Ed.) | 1006      | 2026-11-25 | 2026-12-09 | on time |
 +----------------+--------------------------------------+-----------+------------+------------+---------+
 2 rows
 
@@ -138,35 +138,7 @@ ORDER BY month;
 2 rows
 
 ==============================================================================
-Q6. Daily footfall from scan_logs (last 7 days)
-Footfall = different members who tapped their card that day (member scans store the card UID in scanned_code; book scans store the Book ID). SUM(condition) counts rows where the condition is true.
-
-SELECT DATE(scanned_at)                                          AS day,
-       COUNT(*)                                                  AS total_scans,
-       COUNT(DISTINCT CASE WHEN scan_type = 'member' THEN scanned_code END) AS members_visited,
-       SUM(action = 'issue')                                     AS issues,
-       SUM(action = 'return')                                    AS returns,
-       SUM(action IN ('rejected', 'unregistered'))               AS refused
-FROM scan_logs
-WHERE scanned_at >= CURDATE() - INTERVAL 7 DAY
-GROUP BY DATE(scanned_at)
-ORDER BY day;
-
-+------------+-------------+-----------------+--------+---------+---------+
-| day        | total_scans | members_visited | issues | returns | refused |
-+------------+-------------+-----------------+--------+---------+---------+
-| 2026-11-20 | 3           | 2               | 0      | 0       | 0       |
-| 2026-11-21 | 3           | 1               | 0      | 1       | 2       |
-| 2026-11-22 | 4           | 2               | 1      | 0       | 1       |
-| 2026-11-23 | 4           | 3               | 0      | 0       | 1       |
-| 2026-11-24 | 4           | 1               | 1      | 0       | 1       |
-| 2026-11-25 | 6           | 4               | 0      | 0       | 1       |
-| 2026-11-26 | 7           | 4               | 0      | 0       | 2       |
-+------------+-------------+-----------------+--------+---------+---------+
-7 rows
-
-==============================================================================
-Q7. Titles with zero available copies
+Q6. Titles with zero available copies
 Every copy is issued or lost (or the title has no copies at all). HAVING filters groups after GROUP BY; COALESCE turns NULL (no copies) into 0.
 
 SELECT b.book_id,

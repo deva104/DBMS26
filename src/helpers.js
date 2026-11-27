@@ -114,6 +114,14 @@ const DUP_MESSAGES = {
 function errorHandler(err, req, res, next) {
   if (err.status) return res.status(err.status).json({ error: err.message });
 
+  // MongoDB: 121 = the document broke the collection's $jsonSchema validator
+  if (err.code === 121) return res.status(400).json({ error: 'MongoDB rejected the document (it does not match the collection validator)' });
+  if (err.code === 11000) return res.status(409).json({ error: 'Duplicate value in MongoDB: ' + JSON.stringify(err.keyValue || {}) });
+  if (err.name === 'MongoServerSelectionError' || err.name === 'MongoNetworkError' || /MongoDB is not connected/.test(err.message)) {
+    console.error(err.message);
+    return res.status(503).json({ error: 'MongoDB is not reachable right now' });
+  }
+
   const sqlMsg = err.sqlMessage || '';
   switch (err.code) {
     case 'ER_ROW_IS_REFERENCED_2': {

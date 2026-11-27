@@ -1,0 +1,116 @@
+MongoDB explain("executionStats") BEFORE creating the indexes (only _id is indexed)
+Generated: 28/11/2026, 1:27:06 am IST
+
+==============================================================================
+A. 60-second issue window (runs on EVERY Book ID entered)
+db.scan_events.find({device_id: 'desk-pc-01', scan_type: 'member', scanned_at: {$gte: <now - 60 s>}}).sort({scanned_at: -1}).limit(1)
+
+winning plan       : SORT <- COLLSCAN
+nReturned          : 0
+totalKeysExamined  : 0
+totalDocsExamined  : 31
+executionTimeMillis: 0
+
+executionStats (without the stage tree):
+{
+  "executionSuccess": true,
+  "nReturned": 0,
+  "executionTimeMillis": 0,
+  "totalKeysExamined": 0,
+  "totalDocsExamined": 31
+}
+
+==============================================================================
+B. Recent scans on this device (Issue / Return page)
+db.scan_events.find({device_id: 'desk-pc-01'}).sort({scanned_at: -1}).limit(5)
+
+winning plan       : SORT <- COLLSCAN
+nReturned          : 5
+totalKeysExamined  : 0
+totalDocsExamined  : 31
+executionTimeMillis: 0
+
+executionStats (without the stage tree):
+{
+  "executionSuccess": true,
+  "nReturned": 5,
+  "executionTimeMillis": 0,
+  "totalKeysExamined": 0,
+  "totalDocsExamined": 31
+}
+
+==============================================================================
+C. Daily footfall: the $match of the last 7 days (also dashboard polling)
+db.scan_events.find({scanned_at: {$gte: <7 days ago>}})
+
+winning plan       : COLLSCAN
+nReturned          : 31
+totalKeysExamined  : 0
+totalDocsExamined  : 31
+executionTimeMillis: 0
+
+executionStats (without the stage tree):
+{
+  "executionSuccess": true,
+  "nReturned": 31,
+  "executionTimeMillis": 0,
+  "totalKeysExamined": 0,
+  "totalDocsExamined": 31
+}
+
+==============================================================================
+D. Book page: details of one book by book_id
+db.book_details.find({book_id: 7})
+
+winning plan       : COLLSCAN
+nReturned          : 1
+totalKeysExamined  : 0
+totalDocsExamined  : 18
+executionTimeMillis: 0
+
+executionStats (without the stage tree):
+{
+  "executionSuccess": true,
+  "nReturned": 1,
+  "executionTimeMillis": 0,
+  "totalKeysExamined": 0,
+  "totalDocsExamined": 18
+}
+
+==============================================================================
+E. Book search by word ("transactions")
+after: db.book_details.find({$text: {$search: 'transactions'}})   before (no text index, $text is not allowed): db.book_details.find({$or: [{description: /transactions/i}, {keywords: /transactions/i}]})
+
+winning plan       : SUBPLAN <- COLLSCAN
+nReturned          : 1
+totalKeysExamined  : 0
+totalDocsExamined  : 18
+executionTimeMillis: 0
+
+executionStats (without the stage tree):
+{
+  "executionSuccess": true,
+  "nReturned": 1,
+  "executionTimeMillis": 0,
+  "totalKeysExamined": 0,
+  "totalDocsExamined": 18
+}
+
+==============================================================================
+F. History of one member (audit_log), newest first
+db.audit_log.find({entity: 'member', entity_id: 9}).sort({at: -1})
+
+winning plan       : SORT <- COLLSCAN
+nReturned          : 5
+totalKeysExamined  : 0
+totalDocsExamined  : 28
+executionTimeMillis: 0
+
+executionStats (without the stage tree):
+{
+  "executionSuccess": true,
+  "nReturned": 5,
+  "executionTimeMillis": 0,
+  "totalKeysExamined": 0,
+  "totalDocsExamined": 28
+}

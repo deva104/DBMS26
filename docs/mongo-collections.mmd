@@ -1,0 +1,76 @@
+%% MongoDB collections (Atlas, database library_mongo) and how they point into MySQL.
+%% Solid lines inside MongoDB = EMBEDDED data (stored inside the same document).
+%% Dotted lines = REFERENCES by id into MySQL (no foreign key across databases:
+%% the application checks / keeps them consistent).
+%% Render: npx -p @mermaid-js/mermaid-cli mmdc -i docs/mongo-collections.mmd -o docs/mongo-collections.png
+erDiagram
+    BOOK_DETAILS ||--o{ REVIEW : "embeds reviews[]"
+    SCAN_EVENTS ||--o| MEMBER_SNAPSHOT : "embeds member"
+    SCAN_EVENTS ||--o| COPY_SNAPSHOT : "embeds copy"
+
+    MYSQL_BOOKS ||..|| BOOK_DETAILS : "book_id 1:1 (unique index, app keeps it)"
+    MYSQL_MEMBERS ||..o{ REVIEW : "member_id (checked in MySQL first)"
+    MYSQL_MEMBERS ||..o{ MEMBER_SNAPSHOT : "member_id + name at scan time"
+    MYSQL_BOOK_COPIES ||..o{ COPY_SNAPSHOT : "copy_id, book_id, book_code + title"
+    MYSQL_ANY_ROW ||..o{ AUDIT_LOG : "entity + entity_id"
+
+    SCAN_EVENTS {
+        ObjectId _id PK
+        string scanned_code "card UID or 4-digit Book ID"
+        string device_id "which phone or desk"
+        enum scan_type "member | book | unknown"
+        enum action "pending member_ready issue return info unregistered rejected"
+        string message
+        object member "embedded, or null"
+        object copy "embedded, or null"
+        number fine_amount "only on a late return"
+        date scanned_at "index device_id+scanned_at, index scanned_at"
+    }
+    MEMBER_SNAPSHOT {
+        int member_id
+        string name
+    }
+    COPY_SNAPSHOT {
+        int copy_id
+        int book_id
+        string book_code "4 digits"
+        string title
+    }
+    BOOK_DETAILS {
+        ObjectId _id PK
+        int book_id UK "unique index"
+        string description "text index"
+        array keywords "text index, max 20"
+        string edition
+        int pages "1-5000"
+        string language
+        array reviews "embedded"
+    }
+    REVIEW {
+        int member_id
+        string name
+        int rating "validator: whole number 1-5"
+        string comment
+        date date
+    }
+    AUDIT_LOG {
+        ObjectId _id PK
+        enum entity "category book copy member fine"
+        int entity_id "index entity+entity_id+at"
+        enum action "create update delete reminder_sent"
+        object before "row before, null on create"
+        object after "row after, null on delete"
+        date at
+    }
+    MYSQL_BOOKS {
+        int book_id PK
+    }
+    MYSQL_MEMBERS {
+        int member_id PK
+    }
+    MYSQL_BOOK_COPIES {
+        int copy_id PK
+    }
+    MYSQL_ANY_ROW {
+        int id PK "category, book, copy, member or fine"
+    }

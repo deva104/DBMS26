@@ -1,13 +1,13 @@
 // GET /api/scans/recent?device_id=dev-1a2b3c4d&limit=5
-// The last scans made on one phone / desk, newest first. The scan page shows these as
-// "Recent scans on this device", so the list comes from the database and survives a reload.
-// Uses index idx_scan_device_time (device_id, scanned_at): MySQL finds this device's
-// rows and reads them backwards (newest first) - no sorting, no full table scan.
-// The LEFT JOINs turn the raw scanned_code into something readable: the member's name
-// for a card, the book title for a Book ID (NULL when the card / Book ID is unknown).
-// Each join is a one-row lookup on a UNIQUE key (rfid_uid, book_code, book_id).
+// The last scans made on one phone / desk, newest first, from MongoDB scan_events.
+// The Issue / Return page shows these as "Recent scans on this device", so the list
+// comes from the database and survives a page reload.
+// Uses index {device_id: 1, scanned_at: -1}: MongoDB goes straight to this device's
+// newest events - no sort, no reading of the whole log.
+// No join needed: each event already carries the member name / book title (embedded
+// snapshot written at scan time). That is the document-database way.
 const router = require('express').Router();
-const { pool } = require('../db');
+const { mongo, istString } = require('../mongo');
 const { httpError } = require('../helpers');
 
 router.get('/recent', async (req, res) => {
@@ -18,19 +18,26 @@ router.get('/recent', async (req, res) => {
   const limit = Number(req.query.limit || 5);
   if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw httpError(400, 'limit must be 1 to 50');
 
-  const [rows] = await pool.execute(
-    `SELECT s.log_id, s.scanned_code, s.scan_type, s.action, s.message, s.scanned_at,
-            m.name AS member_name, b.title AS book_title
-     FROM scan_logs s
-     LEFT JOIN members m     ON s.scan_type = 'member' AND m.rfid_uid = s.scanned_code
-     LEFT JOIN book_copies c ON s.scan_type = 'book'   AND c.book_code = s.scanned_code
-     LEFT JOIN books b       ON b.book_id = c.book_id
-     WHERE s.device_id = ?
-     ORDER BY s.scanned_at DESC, s.log_id DESC
-     LIMIT ?`,
-    [deviceId, limit]
+  const rows = await mongo()
+    .collection('scan_events')
+    .find({ device_id: deviceId })
+    .sort({ scanned_at: -1, _id: -1 })
+    .limit(limit)
+    .toArray();
+
+  res.json(
+    rows.map((e) => ({
+      event_id: String(e._id),
+      scanned_code: e.scanned_code,
+      scan_type: e.scan_type,
+      action: e.action,
+      message: e.message,
+      scanned_at: istString(e.scanned_at),
+      // what was scanned: the member for a card, the book for a Book ID (null = unknown)
+      member_name: e.scan_type === 'member' && e.member ? e.member.name : null,
+      book_title: e.scan_type === 'book' && e.copy ? e.copy.title : null,
+    }))
   );
-  res.json(rows);
 });
 
 module.exports = router;

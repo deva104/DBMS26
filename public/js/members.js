@@ -73,7 +73,7 @@ async function viewMember(id) {
         [(b) => twoLines(b.title, 'Book ID ' + b.book_code), 'Book'],
         [(b) => dateCell(b.due_date), 'Due date'],
         [(b) => (b.days_late > 0 ? `<span class="late">${b.days_late} days late</span>` : 'On time'), 'Status'],
-        [(b) => contactLinks({ name: m.name, phone: m.phone, email: m.email, title: b.title, code: b.book_code, due: b.due_date, daysLate: b.days_late }), 'Contact'],
+        [(b) => contactLinks({ memberId: m.member_id, name: m.name, phone: m.phone, email: m.email, title: b.title, code: b.book_code, due: b.due_date, daysLate: b.days_late }), 'Contact'],
       ],
       null,
       'No books right now.'
@@ -89,9 +89,23 @@ async function viewMember(id) {
       ],
       (f) => (f.status === 'unpaid' ? `<button class="btn-small btn-primary" onclick="payFine(${f.fine_id})">Mark paid</button>` : ''),
       'No fines.'
-    );
+    ) +
+    '<h3>History</h3>' +
+    '<p class="small">Every change to this member and every reminder sent, from the MongoDB audit log.</p>' +
+    '<div id="memberHistory"><p class="empty">Loading...</p></div>';
   detail.hidden = false;
   detail.scrollIntoView();
+  loadHistory(id);
+}
+
+// GET /api/audit -> MongoDB audit_log entries of this member, newest first
+async function loadHistory(id) {
+  try {
+    const rows = await api('/api/audit?entity=member&entity_id=' + id);
+    document.getElementById('memberHistory').innerHTML = historyTable(rows);
+  } catch (err) {
+    document.getElementById('memberHistory').innerHTML = '<p class="err">' + esc(err.message) + '</p>';
+  }
 }
 
 function closeDetail() {

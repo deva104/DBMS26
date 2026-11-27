@@ -8,7 +8,7 @@ const path = require('path');
 const { openScriptConnection, formatTable } = require('./lib');
 
 const OUT_DIR = path.join(__dirname, '..', 'db', 'outputs');
-const OUR_INDEXES = ['idx_issues_member_return', 'idx_issues_return_due', 'idx_scan_device_time'];
+const OUR_INDEXES = ['idx_issues_member_return', 'idx_issues_return_due'];
 
 // The queries the indexes are meant for (same shape as in the app code).
 const EXPLAINS = [
@@ -25,31 +25,18 @@ const EXPLAINS = [
     sql: 'SELECT issue_id, member_id, due_date FROM issues WHERE return_date IS NULL AND due_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 3 DAY',
   },
   {
-    title: 'D. 60-second issue window (runs on every Book ID entered)',
-    sql: "SELECT log_id, scanned_code, action FROM scan_logs WHERE device_id = 'desk-pc-01' AND scan_type = 'member' AND scanned_at >= NOW() - INTERVAL 60 SECOND ORDER BY scanned_at DESC LIMIT 1",
-  },
-  {
-    title: 'D2. Recent scans of one device with member name / book title (scan page, same index as D)',
-    sql:
-      "SELECT s.log_id, s.scanned_code, s.action, s.scanned_at, m.name, b.title FROM scan_logs s " +
-      "LEFT JOIN members m ON s.scan_type = 'member' AND m.rfid_uid = s.scanned_code " +
-      "LEFT JOIN book_copies c ON s.scan_type = 'book' AND c.book_code = s.scanned_code " +
-      "LEFT JOIN books b ON b.book_id = c.book_id " +
-      "WHERE s.device_id = 'desk-pc-01' ORDER BY s.scanned_at DESC, s.log_id DESC LIMIT 5",
-  },
-  {
-    title: 'E. Member card tap: lookup by RFID card UID (UNIQUE rfid_uid already indexed)',
+    title: 'D. Member card tap: lookup by RFID card UID (UNIQUE rfid_uid already indexed)',
     sql: "SELECT member_id, name FROM members WHERE rfid_uid = '04:04:4A:E2:1C:15:91'",
   },
   {
-    title: 'F. Typed Book ID: lookup by book_code (UNIQUE book_code already indexed)',
+    title: 'E. Typed Book ID: lookup by book_code (UNIQUE book_code already indexed)',
     sql: "SELECT copy_id, status FROM book_copies WHERE book_code = '1001'",
   },
 ];
 
 async function explainAll(conn, heading) {
   // refresh table statistics so the optimizer sees the real row counts
-  await conn.query('ANALYZE TABLE issues, scan_logs, members, book_copies');
+  await conn.query('ANALYZE TABLE issues, members, book_copies');
   let text = `${heading}\nGenerated: ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST\n`;
   const summary = [];
   for (const e of EXPLAINS) {
@@ -82,7 +69,7 @@ async function main() {
     console.log('Saved db/outputs/explain_before.txt');
 
     await conn.query(fs.readFileSync(path.join(__dirname, '..', 'db', 'indexes.sql'), 'utf8'));
-    console.log('OK   db/indexes.sql (3 indexes created)');
+    console.log(`OK   db/indexes.sql (${OUR_INDEXES.length} indexes created)`);
 
     const after = await explainAll(conn, 'EXPLAIN output AFTER creating db/indexes.sql');
     fs.writeFileSync(path.join(OUT_DIR, 'explain_after.txt'), after.text);

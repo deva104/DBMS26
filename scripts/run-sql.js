@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { openScriptConnection, formatTable } = require('./lib');
 
-const TABLES = ['categories', 'books', 'book_copies', 'members', 'issues', 'fines', 'scan_logs'];
+const TABLES = ['categories', 'books', 'book_copies', 'members', 'issues', 'fines']; // scans are in MongoDB
 
 async function main() {
   const files = process.argv.slice(2);

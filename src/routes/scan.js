@@ -14,10 +14,14 @@
 //   Book ID of a copy in    -> if the same device had a ready member card in the last
 //                              60 s -> ISSUE (transaction), otherwise just show INFO
 //   unknown card / Book ID  -> "unregistered"
-// Every scan is first written to scan_logs, then that row is updated with the result.
+// Every scan is first written to MongoDB (scan_events, action 'pending'), then that
+// event is updated with the result. The loans themselves stay in MySQL transactions.
 const router = require('express').Router();
 const { pool } = require('../db');
+const { mongo } = require('../mongo');
 const { httpError, normalizeUid, bookCode } = require('../helpers');
+
+const events = () => mongo().collection('scan_events');
 
 // Business rules (also written as plain numbers inside the SQL below):
 //   loan period = 14 days, fine = Rs 2 per late day, issue window = 60 seconds.
@@ -41,33 +45,46 @@ router.post('/', async (req, res) => {
   const mode = body.mode === undefined || body.mode === null || body.mode === '' ? 'auto' : String(body.mode);
   if (!MODES.includes(mode)) throw httpError(400, 'mode must be issue, return or auto');
 
-  // 1. Log the scan FIRST, so every scan is recorded even if a later step fails.
-  const [logged] = await pool.execute('INSERT INTO scan_logs (scanned_code, device_id) VALUES (?, ?)', [
-    scannedCode,
-    deviceId,
-  ]);
-  const logId = logged.insertId;
+  // 1. Log the scan FIRST (MongoDB scan_events), so every scan is recorded even if a
+  //    later step fails. The validator accepts action 'pending' only for this moment.
+  const { insertedId } = await events().insertOne({
+    scanned_code: scannedCode,
+    device_id: deviceId,
+    scan_type: 'unknown',
+    action: 'pending',
+    message: null,
+    member: null,
+    copy: null,
+    scanned_at: new Date(),
+  });
 
   let result;
   try {
-    result = hasUid ? await handleCard(scannedCode) : await handleBookCode(scannedCode, deviceId, logId, mode);
+    result = hasUid ? await handleCard(scannedCode) : await handleBookCode(scannedCode, deviceId, mode);
   } catch (err) {
-    await saveLog(logId, 'unknown', 'rejected', 'Server error while processing this scan');
+    await saveEvent(insertedId, { scan_type: 'unknown', action: 'rejected', message: 'Server error while processing this scan' });
     throw err;
   }
 
-  // 2. Store the outcome on the same log row.
-  await saveLog(logId, result.scan_type, result.action, result.message);
-  res.json({ log_id: logId, scanned_code: scannedCode, ...result });
+  // 2. Store the outcome on the same event document.
+  await saveEvent(insertedId, result);
+  res.json({ event_id: String(insertedId), scanned_code: scannedCode, ...result });
 });
 
-async function saveLog(logId, scanType, action, message) {
-  await pool.execute('UPDATE scan_logs SET scan_type = ?, action = ?, message = ? WHERE log_id = ?', [
-    scanType,
-    action,
-    String(message).slice(0, 255),
-    logId,
-  ]);
+// Update the event with the result. member / copy are small EMBEDDED snapshots
+// (name and title as they were at scan time), so lists of scans need no join.
+async function saveEvent(eventId, result) {
+  const set = {
+    scan_type: result.scan_type,
+    action: result.action,
+    message: String(result.message).slice(0, 255),
+    member: result.member ? { member_id: result.member.member_id, name: result.member.name } : null,
+    copy: result.book
+      ? { copy_id: result.book.copy_id, book_id: result.book.book_id, book_code: result.book.book_code, title: result.book.title }
+      : null,
+  };
+  if (result.fine) set.fine_amount = Number(result.fine.amount);
+  await events().updateOne({ _id: eventId }, { $set: set });
 }
 
 // ---------- member card tapped ----------
@@ -81,7 +98,7 @@ async function handleCard(uid) {
 }
 
 // ---------- Book ID typed ----------
-async function handleBookCode(code, deviceId, logId, mode) {
+async function handleBookCode(code, deviceId, mode) {
   // UNIQUE index on book_code -> one-row lookup
   const [copies] = await pool.execute(
     `SELECT c.copy_id, c.book_code, c.status, c.shelf_location, b.book_id, b.title, b.author
@@ -110,7 +127,7 @@ async function handleBookCode(code, deviceId, logId, mode) {
     return refuse(copy, `This book is not issued. "${copy.title}" (Book ID ${copy.book_code}) is already on the shelf.`);
   }
   // Was a member card tapped on THIS device in the last 60 seconds?
-  const memberId = await findReadyMember(deviceId, logId);
+  const memberId = await findReadyMember(deviceId);
   if (memberId) return issueCopy(memberId, copy);
   if (mode === 'issue') return refuse(copy, 'No member card on this device in the last 60 s. Scan the member card first.');
   return bookInfo(copy, '');
@@ -206,25 +223,16 @@ async function memberScan(memberId) {
   };
 }
 
-// The 60-second window is read from the scan_logs TABLE (not server memory),
-// so it still works after a server restart. Uses index (device_id, scanned_at).
-// We look at the LATEST member card tap on this device (scanned_code holds the
-// card UID, joined to members.rfid_uid): if that member was rejected, an older
-// "ready" member must not get the book.
-async function findReadyMember(deviceId, currentLogId) {
-  const [rows] = await pool.execute(
-    `SELECT s.log_id, s.action, m.member_id
-     FROM scan_logs s
-     JOIN members m ON m.rfid_uid = s.scanned_code
-     WHERE s.device_id = ?
-       AND s.scan_type = 'member'
-       AND s.log_id < ?
-       AND s.scanned_at >= NOW() - INTERVAL 60 SECOND
-     ORDER BY s.scanned_at DESC, s.log_id DESC
-     LIMIT 1`,
-    [deviceId, currentLogId]
+// The 60-second window is a MongoDB query on scan_events (not server memory),
+// so it still works after a server restart. Uses index {device_id: 1, scanned_at: -1}.
+// We look at the LATEST member card tap on this device in the last 60 s: if that
+// member was rejected, an older "ready" member must not get the book.
+async function findReadyMember(deviceId) {
+  const latest = await events().findOne(
+    { device_id: deviceId, scan_type: 'member', scanned_at: { $gte: new Date(Date.now() - 60 * 1000) } },
+    { sort: { scanned_at: -1, _id: -1 } }
   );
-  if (rows.length > 0 && rows[0].action === 'member_ready') return rows[0].member_id;
+  if (latest && latest.action === 'member_ready' && latest.member) return latest.member.member_id;
   return null;
 }
 

@@ -1,0 +1,116 @@
+MongoDB explain("executionStats") AFTER creating the indexes from db/mongo_schema.js
+Generated: 28/11/2026, 1:27:07 am IST
+
+==============================================================================
+A. 60-second issue window (runs on EVERY Book ID entered)
+db.scan_events.find({device_id: 'desk-pc-01', scan_type: 'member', scanned_at: {$gte: <now - 60 s>}}).sort({scanned_at: -1}).limit(1)
+
+winning plan       : LIMIT <- FETCH <- IXSCAN (index device_time)
+nReturned          : 0
+totalKeysExamined  : 0
+totalDocsExamined  : 0
+executionTimeMillis: 2
+
+executionStats (without the stage tree):
+{
+  "executionSuccess": true,
+  "nReturned": 0,
+  "executionTimeMillis": 2,
+  "totalKeysExamined": 0,
+  "totalDocsExamined": 0
+}
+
+==============================================================================
+B. Recent scans on this device (Issue / Return page)
+db.scan_events.find({device_id: 'desk-pc-01'}).sort({scanned_at: -1}).limit(5)
+
+winning plan       : LIMIT <- FETCH <- IXSCAN (index device_time)
+nReturned          : 5
+totalKeysExamined  : 5
+totalDocsExamined  : 5
+executionTimeMillis: 0
+
+executionStats (without the stage tree):
+{
+  "executionSuccess": true,
+  "nReturned": 5,
+  "executionTimeMillis": 0,
+  "totalKeysExamined": 5,
+  "totalDocsExamined": 5
+}
+
+==============================================================================
+C. Daily footfall: the $match of the last 7 days (also dashboard polling)
+db.scan_events.find({scanned_at: {$gte: <7 days ago>}})
+
+winning plan       : FETCH <- IXSCAN (index scanned_at)
+nReturned          : 31
+totalKeysExamined  : 31
+totalDocsExamined  : 31
+executionTimeMillis: 0
+
+executionStats (without the stage tree):
+{
+  "executionSuccess": true,
+  "nReturned": 31,
+  "executionTimeMillis": 0,
+  "totalKeysExamined": 31,
+  "totalDocsExamined": 31
+}
+
+==============================================================================
+D. Book page: details of one book by book_id
+db.book_details.find({book_id: 7})
+
+winning plan       : EXPRESS_IXSCAN (index book_id_unique)
+nReturned          : 1
+totalKeysExamined  : 1
+totalDocsExamined  : 1
+executionTimeMillis: 1
+
+executionStats (without the stage tree):
+{
+  "executionSuccess": true,
+  "nReturned": 1,
+  "executionTimeMillis": 1,
+  "totalKeysExamined": 1,
+  "totalDocsExamined": 1
+}
+
+==============================================================================
+E. Book search by word ("transactions")
+after: db.book_details.find({$text: {$search: 'transactions'}})   before (no text index, $text is not allowed): db.book_details.find({$or: [{description: /transactions/i}, {keywords: /transactions/i}]})
+
+winning plan       : TEXT_MATCH (index details_text) <- FETCH <- IXSCAN (index details_text)
+nReturned          : 1
+totalKeysExamined  : 1
+totalDocsExamined  : 1
+executionTimeMillis: 1
+
+executionStats (without the stage tree):
+{
+  "executionSuccess": true,
+  "nReturned": 1,
+  "executionTimeMillis": 1,
+  "totalKeysExamined": 1,
+  "totalDocsExamined": 1
+}
+
+==============================================================================
+F. History of one member (audit_log), newest first
+db.audit_log.find({entity: 'member', entity_id: 9}).sort({at: -1})
+
+winning plan       : FETCH <- IXSCAN (index entity_history)
+nReturned          : 5
+totalKeysExamined  : 5
+totalDocsExamined  : 5
+executionTimeMillis: 1
+
+executionStats (without the stage tree):
+{
+  "executionSuccess": true,
+  "nReturned": 5,
+  "executionTimeMillis": 1,
+  "totalKeysExamined": 5,
+  "totalDocsExamined": 5
+}

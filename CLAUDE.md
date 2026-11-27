@@ -1,5 +1,34 @@
 # CLAUDE.md - Project brief (follow this throughout)
 
+=== MYSQL + MONGODB (2026-11-28, fourth round) - marks: design 10, MySQL 15, MongoDB 15, viva 10 ===
+- MySQL (Aiven) keeps the relational core: categories, books, book_copies, members, issues,
+  fines (FKs, CHECKs, issue/return transactions unchanged). scan_logs table REMOVED
+  (schema.sql only drops it), daily footfall moved out of queries.sql (now 6 SQL queries Q1-Q6).
+- MongoDB (Atlas, db library_mongo, official `mongodb` driver, one MongoClient in src/mongo.js,
+  connected before listen, closed on SIGINT/SIGTERM). 3 collections, $jsonSchema validators +
+  indexes in db/mongo_schema.js:
+  scan_events {scanned_code, device_id, scan_type, action, message, member{member_id,name}|null,
+    copy{copy_id,book_id,book_code,title}|null, fine_amount?, scanned_at Date} - inserted as
+    'pending' first, then updated; the 60 s window = latest member event on the same device_id
+    with scanned_at >= now-60s. /api/scans/recent and /api/activity (?since=<ISO time>) read it.
+  book_details {book_id unique, description, keywords[], edition, pages, language, reviews[
+    {member_id, name, rating int 1-5, comment, date}]} - created/updated/deleted with the MySQL
+    book in src/routes/books.js (manual rollback if Mongo insert fails). Book search also uses
+    the text index (each word quoted = all words required). POST /api/books/:id/reviews.
+  audit_log {entity, entity_id, action create|update|delete|reminder_sent, before, after, at} -
+    written after every CRUD change (categories, books, copies, members, fines pay, reviews) and
+    by POST /api/reminders (contact buttons, fetch keepalive). GET /api/audit = History sections.
+- Indexes: scan_events {device_id:1, scanned_at:-1}, {scanned_at:1}; book_details {book_id:1}
+  unique + text(description, keywords); audit_log {entity:1, entity_id:1, at:-1}.
+- 7 pipelines in db/mongo_queries.js (footfall, scans per action, top rated, keywords, active
+  members, reminders per member, $lookup book popularity); titles joined from MySQL by the app.
+- npm: mongo:setup, mongo:seed (after db:setup), mongo:queries, mongo:explain, setup:all, test:mongo.
+  Outputs: db/outputs/mongo_explain_before/after.txt, mongo_results.txt.
+- Tests: test:scan 50, test:crud 128, test:mongo 34. Reports page groups MySQL / MongoDB.
+- Env: MONGODB_URI, MONGODB_DB (never print or commit). Local only: DNS_SERVERS=8.8.8.8,1.1.1.1
+  (this PC's DNS refuses SRV lookups). Render needs MONGODB_URI + MONGODB_DB and Atlas Network
+  Access 0.0.0.0/0. Commit .env.example only with placeholders (the local copy has real values).
+
 === UI REDESIGN (2026-11-27, third round) ===
 - Still plain HTML / one style.css / vanilla JS, light colours, system font, no icons, images,
   animations or gradients. Max width 1000 px, works at 390 px (tables scroll sideways).

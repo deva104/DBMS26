@@ -1,4 +1,5 @@
-// reports.js - pick one of the 7 reports from db/queries.sql, show its table (and its SQL).
+// reports.js - pick a report: 6 MySQL queries (db/queries.sql) or 7 MongoDB
+// aggregation pipelines (db/mongo_queries.js); show the table and the query.
 const select = document.getElementById('reportSelect');
 const memberBox = document.getElementById('memberBox');
 
@@ -9,8 +10,15 @@ const ABOUT = {
   category_issues: ['Loans per category', 'How many times books of each category were issued. Categories with no loans show 0.'],
   member_books: ['Books a member holds now', 'The books one member has at the moment, with due dates. Pick the member.'],
   fines_per_month: ['Fines collected per month', 'Paid fines added up by the month in which they were paid.'],
-  daily_footfall: ['Daily visitors (last 7 days)', 'From the scan log: scans per day, members who tapped their card, issues, returns and refusals.'],
   zero_available: ['Titles with no copy on the shelf', 'Books whose every copy is issued or lost, so nobody can borrow one right now.'],
+  // MongoDB
+  daily_footfall: ['Daily visitors (last 7 days)', 'From the scan events: scans per day, different members who tapped their card, issues, returns and refusals.'],
+  scans_per_action: ['Scans per result', 'How the desk is used: card taps, issues, returns, refusals ... with the newest scan of each.'],
+  top_rated_books: ['Top-rated books', 'Average star rating from the reviews, for books with at least 2 reviews.'],
+  keyword_frequency: ['Most used keywords', 'Which keywords appear on the most books.'],
+  most_active_members: ['Most active members', 'Members who appear in the most desk scans (card taps, issues, returns).'],
+  reminders_per_member: ['Reminders sent per member', 'Call / WhatsApp / Email reminders sent to each member, from the audit log.'],
+  book_popularity: ['Book popularity: reviews vs desk scans', 'Joins two collections ($lookup): reviews, average rating and desk scans of each book.'],
 };
 
 // column name from SQL -> table heading, e.g. fine_due_rs -> "Fine due", book_code -> "Book ID"
@@ -33,16 +41,25 @@ function cell(col, value) {
   return s;
 }
 
+let dbOf = {}; // report name -> 'MySQL' | 'MongoDB'
+
 function showAbout() {
-  document.getElementById('about').textContent = (ABOUT[select.value] || ['', ''])[1];
+  document.getElementById('about').textContent = (dbOf[select.value] ? dbOf[select.value] + ': ' : '') + (ABOUT[select.value] || ['', ''])[1];
   memberBox.hidden = select.value !== 'member_books';
 }
 
 async function init() {
   const [reports, members] = await Promise.all([api('/api/reports'), api('/api/members')]);
-  select.innerHTML = reports
-    .map((r) => `<option value="${r.name}">${esc((ABOUT[r.name] || [r.title])[0])}</option>`)
-    .join('');
+  // one group per database, so it is clear where each report runs
+  const group = (db, label) =>
+    `<optgroup label="${label}">` +
+    reports
+      .filter((r) => r.db === db)
+      .map((r) => `<option value="${r.name}">${esc((ABOUT[r.name] || [r.title])[0])}</option>`)
+      .join('') +
+    '</optgroup>';
+  select.innerHTML = group('MySQL', 'MySQL - SQL queries') + group('MongoDB', 'MongoDB - aggregation pipelines');
+  dbOf = Object.fromEntries(reports.map((r) => [r.name, r.db]));
   document.getElementById('memberSelect').innerHTML = members
     .map((m) => `<option value="${m.member_id}">${esc(m.name)} (${m.books_out} books out)</option>`)
     .join('');
@@ -60,7 +77,7 @@ async function runReport() {
     clearErrors(form);
     let title = (ABOUT[r.name] || [r.title])[0];
     if (r.name === 'member_books') title += ': ' + document.getElementById('memberSelect').selectedOptions[0].text.replace(/ \(.*\)$/, '');
-    document.getElementById('resultTitle').textContent = title;
+    document.getElementById('resultTitle').innerHTML = esc(title) + ' ' + badge(r.db, r.db === 'MySQL' ? 'blue' : 'green');
     document.getElementById('result').innerHTML = makeTable(
       r.rows,
       r.columns.map((c) => [(row) => {
@@ -73,7 +90,7 @@ async function runReport() {
     );
     document.getElementById('rowCount').textContent = r.rows.length === 1 ? '1 row' : r.rows.length + ' rows';
     document.getElementById('notes').textContent = r.notes;
-    document.getElementById('sql').textContent = r.sql;
+    document.getElementById('sql').textContent = r.query; // SQL, or the pipeline as typed in mongosh
     document.getElementById('resultCard').hidden = false;
   } catch (err) {
     say(form.querySelector('.form-msg'), err.message, true);

@@ -56,6 +56,10 @@
     </div>
     <p id="detailMsg" class="form-msg"></p>
     <dl class="facts" id="detailFacts"></dl>
+    <p id="detailDescription"></p>
+    <p id="detailKeywords"></p>
+    <p class="small">Title, ISBN, author, category and copies are in MySQL. Description, keywords and
+      reviews are in MongoDB (book_details, linked by book_id).</p>
 
     <div class="card-head">
       <h3>Copies</h3>
@@ -92,6 +96,36 @@
         <button type="button" id="copyCancel">Cancel</button>
       </div>
     </form>
+
+    <h3>Reviews</h3>
+    <p class="small" id="ratingText"></p>
+    <div id="reviews"></div>
+    <form id="reviewForm" class="or" novalidate>
+      <h3>Add review</h3>
+      <div class="grid2">
+        <div class="field">
+          <label for="r_member">Member</label>
+          <select id="r_member" name="member_id"></select>
+        </div>
+        <div class="field">
+          <label for="r_rating">Rating</label>
+          <select id="r_rating" name="rating">
+            <option value="5">5 - excellent</option><option value="4">4 - good</option>
+            <option value="3">3 - okay</option><option value="2">2 - weak</option><option value="1">1 - poor</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="r_comment">Comment</label>
+        <input id="r_comment" name="comment" maxlength="500" placeholder="Optional, e.g. Good for the viva">
+      </div>
+      <p class="form-msg"></p>
+      <button type="submit" class="btn-primary">Save review</button>
+    </form>
+
+    <h3>History</h3>
+    <p class="small">Every change to this book, from the MongoDB audit log.</p>
+    <div id="bookHistory"></div>
   </section>
 
   <!-- add / edit book form, hidden until "+ Add book" or "Edit" -->
@@ -126,6 +160,28 @@
           <input id="b_year" name="pub_year" inputmode="numeric" maxlength="4" pattern="(19|20)[0-9]{2}"
                  title="Year like 2019">
         </div>
+        <div class="field">
+          <label for="b_edition">Edition</label>
+          <input id="b_edition" name="edition" maxlength="40" placeholder="7th">
+        </div>
+        <div class="field">
+          <label for="b_pages">Pages</label>
+          <input id="b_pages" name="pages" inputmode="numeric" maxlength="4" pattern="[1-9][0-9]{0,3}" title="Number of pages, e.g. 960">
+        </div>
+        <div class="field">
+          <label for="b_lang">Language</label>
+          <input id="b_lang" name="language" maxlength="30" placeholder="English">
+        </div>
+        <div class="field">
+          <label for="b_kw">Keywords</label>
+          <input id="b_kw" name="keywords" placeholder="dbms, sql, normalization">
+          <span class="hint">Separated by commas. The book search looks at these.</span>
+        </div>
+      </div>
+      <div class="field">
+        <label for="b_desc">Description</label>
+        <textarea id="b_desc" name="description" rows="3" maxlength="2000"></textarea>
+        <span class="hint">Description, keywords, edition, pages and language are saved in MongoDB; the other fields in MySQL.</span>
       </div>
       <p class="form-msg"></p>
       <div class="buttons">

@@ -1,9 +1,11 @@
 // npm run test:crud
 // Smoke-tests every API route against the real database: CRUD for categories,
 // books, copies and members (plus friendly errors), issues, fines, reports,
-// activity and health. Test rows are named "TEST ..." and removed at the end.
+// activity and health, and the MongoDB side (book details, reviews, text search,
+// audit history, reminders, Mongo reports). Test rows are named "TEST ..." and removed at the end.
 const { pool } = require('../src/db');
-const { startServer, stopServer, api, check, summary } = require('./test-utils');
+const { mongo, connectMongo } = require('../src/mongo');
+const { startServer, stopServer, closeDatabases, cleanupTestAudit, api, check, summary } = require('./test-utils');
 
 const code = '9991'; // test copy Book ID (test Book IDs are 9990-9999)
 const uid = 'C0:FF:EE:02'; // test member card
@@ -11,20 +13,25 @@ const uid = 'C0:FF:EE:02'; // test member card
 async function cleanup() {
   await pool.query("DELETE FROM book_copies WHERE book_code BETWEEN '9990' AND '9999'");
   await pool.query("DELETE FROM members WHERE prn IN ('TEST-CRUD-1', '209901070197')");
-  await pool.query("DELETE FROM books WHERE isbn = 'TEST-ISBN-0001'");
+  const [testBooks] = await pool.query("SELECT book_id FROM books WHERE isbn LIKE 'TEST-ISBN-%'");
+  await mongo().collection('book_details').deleteMany({ book_id: { $in: testBooks.map((b) => b.book_id) } });
+  await pool.query("DELETE FROM books WHERE isbn LIKE 'TEST-ISBN-%'");
   await pool.query("DELETE FROM categories WHERE name LIKE 'TEST Category%'");
+  await cleanupTestAudit();
 }
 
 const is = (r, status) => r.status === status;
 const show = (r) => `${r.status} ${JSON.stringify(r.body).slice(0, 160)}`;
 
 async function main() {
+  await connectMongo();
   await cleanup();
   await startServer();
 
   console.log('Health');
   let r = await api('GET', '/api/health');
   check('GET /api/health -> ok', is(r, 200) && r.body.ok === true, show(r));
+  check('    health shows MySQL and MongoDB separately', r.body.mysql?.ok === true && r.body.mongodb?.ok === true && /^8\./.test(r.body.mysql.version), show(r));
 
   // ---------------- categories ----------------
   console.log('\nCategories');
@@ -71,14 +78,37 @@ async function main() {
   check('search by author -> books 1, 2', is(r, 200) && ids(r) === '1,2', show(r));
   r = await api('GET', '/api/books?q=zzzz-no-such-book');
   check('search with no match -> empty list', is(r, 200) && r.body.length === 0, show(r));
-  const book = { isbn: 'TEST-ISBN-0001', title: 'TEST Book', author: 'Test Author', publisher: 'Test Press', pub_year: 2024, category_id: catId };
+  const book = {
+    isbn: 'TEST-ISBN-0001', title: 'TEST Book', author: 'Test Author', publisher: 'Test Press', pub_year: 2024, category_id: catId,
+    description: 'A TEST book about quixotic widgets.', keywords: 'Zyxwidget, testing', pages: 123,
+  };
   r = await api('POST', '/api/books', book);
   check('POST create -> 201', is(r, 201), show(r));
   const bookId = r.body.book_id;
+  let doc = await mongo().collection('book_details').findOne({ book_id: bookId });
+  check('    MongoDB book_details created with the same book_id', doc && doc.description === book.description && doc.keywords.join() === 'zyxwidget,testing' && doc.reviews.length === 0, JSON.stringify(doc));
   r = await api('GET', `/api/books/${bookId}`);
-  check('GET one (with empty copies list)', is(r, 200) && Array.isArray(r.body.copies) && r.body.copies.length === 0, show(r));
-  r = await api('PUT', `/api/books/${bookId}`, { ...book, title: 'TEST Book 2nd Ed.' });
+  check('GET one (empty copies list + details from MongoDB)', is(r, 200) && Array.isArray(r.body.copies) && r.body.copies.length === 0 && r.body.details.pages === 123, show(r));
+  r = await api('PUT', `/api/books/${bookId}`, { ...book, title: 'TEST Book 2nd Ed.', keywords: 'zyxwidget, testing, second' });
   check('PUT update', is(r, 200) && r.body.title === 'TEST Book 2nd Ed.', show(r));
+  doc = await mongo().collection('book_details').findOne({ book_id: bookId });
+  check('    PUT also updated the keywords in MongoDB', doc?.keywords.length === 3 && doc.description === book.description, JSON.stringify(doc));
+  r = await api('GET', '/api/books?q=zyxwidget');
+  check('search by a keyword -> found through the MongoDB text index', is(r, 200) && r.body.length === 1 && r.body[0].book_id === bookId, show(r));
+  r = await api('GET', '/api/books?q=normalization');
+  check('search "normalization" (only in the description / keywords) -> book 1', is(r, 200) && r.body.some((b) => b.book_id === 1), show(r));
+
+  // reviews: embedded array in book_details, member id checked in MySQL
+  r = await api('POST', `/api/books/${bookId}/reviews`, { member_id: 1, rating: 4, comment: 'TEST review' });
+  check('POST review -> 201, average 4', is(r, 201) && r.body.avg_rating === 4 && r.body.reviews.length === 1 && r.body.reviews[0].name === 'Aarav Kulkarni', show(r));
+  r = await api('POST', `/api/books/${bookId}/reviews`, { member_id: 2, rating: 5, comment: 'TEST second review' });
+  check('second review -> average 4.5', is(r, 201) && r.body.avg_rating === 4.5, show(r));
+  r = await api('POST', `/api/books/${bookId}/reviews`, { member_id: 1, rating: 6 });
+  check('review with rating 6 -> 400', is(r, 400) && /1 to 5/.test(r.body.error), show(r));
+  r = await api('POST', `/api/books/${bookId}/reviews`, { member_id: 999999, rating: 3 });
+  check('review by a member that does not exist in MySQL -> 400', is(r, 400) && /No member/.test(r.body.error), show(r));
+  r = await api('GET', `/api/audit?entity=book&entity_id=${bookId}`);
+  check('GET /api/audit book history: 2 reviews, update, create', is(r, 200) && r.body.map((a) => a.action).join() === 'update,update,update,create', show(r));
   r = await api('POST', '/api/books', { ...book });
   check('POST duplicate ISBN -> 409', is(r, 409), show(r));
   r = await api('POST', '/api/books', { ...book, isbn: 'TEST-ISBN-0002', category_id: 99999 });
@@ -137,6 +167,7 @@ async function main() {
 
   r = await api('DELETE', `/api/books/${bookId}`);
   check('DELETE test book -> 200', is(r, 200), show(r));
+  check('    its book_details document was deleted too', (await mongo().collection('book_details').countDocuments({ book_id: bookId })) === 0);
   r = await api('DELETE', `/api/categories/${catId}`);
   check('DELETE test category -> 200', is(r, 200), show(r));
   r = await api('GET', `/api/categories/${catId}`);
@@ -164,6 +195,17 @@ async function main() {
   check('POST card UID already given to Riya -> 409 friendly message', is(r, 409) && /Card UID .* already given/.test(r.body.error), show(r));
   r = await api('POST', '/api/members', { ...mem, prn: 'TEST-CRUD-2', email: 'z@college.edu.in', member_type: 'alien', rfid_uid: null });
   check('POST bad member_type -> 400', is(r, 400), show(r));
+  r = await api('POST', '/api/reminders', { member_id: memberId, channel: 'whatsapp', book_code: '9991', title: 'TEST Book', days_late: 3 });
+  check('POST /api/reminders -> 201 (saved in MongoDB audit_log)', is(r, 201), show(r));
+  r = await api('POST', '/api/reminders', { member_id: memberId, channel: 'pigeon' });
+  check('POST /api/reminders with an unknown channel -> 400', is(r, 400), show(r));
+  r = await api('POST', '/api/reminders', { member_id: 999999, channel: 'call' });
+  check('POST /api/reminders for a missing member -> 404', is(r, 404), show(r));
+  r = await api('GET', `/api/audit?entity=member&entity_id=${memberId}`);
+  check('GET /api/audit member history: reminder_sent, update, create (newest first)', is(r, 200) && r.body.map((a) => a.action).join() === 'reminder_sent,update,create', show(r));
+  check('    update entry keeps before and after', r.body[1]?.before?.name === 'TEST Member' && r.body[1]?.after?.status === 'blocked', show(r));
+  r = await api('GET', '/api/audit?entity=table&entity_id=1');
+  check('GET /api/audit with an unknown entity -> 400', is(r, 400), show(r));
   r = await api('DELETE', '/api/members/1');
   check('DELETE member with loan history -> 409 friendly message', is(r, 409) && /loan history/.test(r.body.error), show(r));
   r = await api('DELETE', `/api/members/${memberId}`);
@@ -229,25 +271,30 @@ async function main() {
   // ---------------- reports ----------------
   console.log('\nReports');
   r = await api('GET', '/api/reports');
-  check('GET /api/reports lists 7 reports', is(r, 200) && r.body.length === 7, show(r));
+  check('GET /api/reports lists 13 reports (6 MySQL + 7 MongoDB)', is(r, 200) && r.body.filter((x) => x.db === 'MySQL').length === 6 && r.body.filter((x) => x.db === 'MongoDB').length === 7, show(r));
+  check('    daily_footfall is a MongoDB report now', r.body?.find((x) => x.name === 'daily_footfall')?.db === 'MongoDB', show(r));
   for (const rep of r.body || []) {
     const out = await api('GET', `/api/reports/${rep.name}`);
     check(`GET /api/reports/${rep.name} (${out.body?.rows?.length} rows)`, is(out, 200) && Array.isArray(out.body.rows), show(out));
   }
   r = await api('GET', '/api/reports/member_books?member_id=1');
   check('member_books for member 1 (Aarav holds 2 books)', is(r, 200) && r.body.rows.length === 2, show(r));
+  r = await api('GET', '/api/reports/daily_footfall');
+  check('daily_footfall: 7 days, 31 seed scans, shows the pipeline', is(r, 200) && r.body.rows.length === 7 && r.body.rows.reduce((n, x) => n + x.total_scans, 0) >= 31 && /db\.scan_events\.aggregate/.test(r.body.query), show(r));
+  r = await api('GET', '/api/reports/top_rated_books');
+  check('top_rated_books has titles from MySQL', is(r, 200) && r.body.rows.length > 0 && r.body.rows.every((x) => x.title && x.avg_rating >= 1), show(r));
   r = await api('GET', '/api/reports/nope');
   check('unknown report -> 404', is(r, 404), show(r));
 
   // ---------------- activity & misc ----------------
   console.log('\nActivity and misc');
-  r = await api('GET', '/api/activity?since=0');
-  check('GET /api/activity?since=0 (logs + counts)', is(r, 200) && r.body.logs.length > 0 && r.body.counts.members >= 18, show(r));
-  const last = r.body.last_id;
-  r = await api('GET', `/api/activity?since=${last}`);
-  check('GET /api/activity?since=last_id -> no new logs', is(r, 200) && r.body.logs.length === 0, show(r));
-  r = await api('GET', '/api/activity?since=-5');
-  check('GET /api/activity?since=-5 -> 400', is(r, 400), show(r));
+  r = await api('GET', '/api/activity');
+  check('GET /api/activity (scans from MongoDB + counts from MySQL)', is(r, 200) && r.body.logs.length > 0 && r.body.counts.members >= 18 && r.body.last_at, show(r));
+  const last = r.body.last_at;
+  r = await api('GET', `/api/activity?since=${encodeURIComponent(last)}`);
+  check('GET /api/activity?since=<newest> -> no new logs', is(r, 200) && r.body.logs.length === 0, show(r));
+  r = await api('GET', '/api/activity?since=yesterday-ish');
+  check('GET /api/activity?since=not-a-time -> 400', is(r, 400), show(r));
   r = await api('GET', '/api/nothing-here');
   check('unknown /api route -> 404 JSON', is(r, 404) && r.body.error, show(r));
   r = await api('POST', '/api/members', '{bad json');
@@ -260,6 +307,6 @@ main()
     await stopServer();
     await cleanup();
     console.log('(test rows removed)');
-    await pool.end();
+    await closeDatabases();
     process.exit(summary() ? 0 : 1);
   });

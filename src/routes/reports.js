@@ -1,19 +1,29 @@
-// /api/reports - the 7 report queries from db/queries.sql
+// /api/reports - 6 MySQL queries (db/queries.sql) + 7 MongoDB pipelines (db/mongo_queries.js)
 const router = require('express').Router();
 const { pool } = require('../db');
 const { httpError, toId } = require('../helpers');
-const { loadReports } = require('../reports');
+const { loadReports, MONGO_REPORTS, pipelineText, runMongoReport } = require('../reports');
 
-const reports = loadReports(); // read db/queries.sql once at start-up
+const sqlReports = loadReports(); // read db/queries.sql once at start-up
 
-// GET /api/reports  - list of available reports (for the dropdown)
+// GET /api/reports  - every report, labelled with the database it runs on
 router.get('/', (req, res) => {
-  res.json(reports.map((r) => ({ no: r.no, name: r.name, title: r.title, notes: r.notes })));
+  res.json([
+    ...sqlReports.map((r) => ({ no: r.no, name: r.name, title: r.title, notes: r.notes, db: 'MySQL' })),
+    ...MONGO_REPORTS.map((r) => ({ no: r.no, name: r.name, title: r.title, notes: r.notes, db: 'MongoDB' })),
+  ]);
 });
 
 // GET /api/reports/:name?member_id=1  - run one report
 router.get('/:name', async (req, res) => {
-  const report = reports.find((r) => r.name === req.params.name);
+  const mongoReport = MONGO_REPORTS.find((r) => r.name === req.params.name);
+  if (mongoReport) {
+    const { columns, rows } = await runMongoReport(mongoReport);
+    const query = pipelineText(mongoReport);
+    return res.json({ name: mongoReport.name, title: mongoReport.title, notes: mongoReport.notes, db: 'MongoDB', query, columns, rows });
+  }
+
+  const report = sqlReports.find((r) => r.name === req.params.name);
   if (!report) throw httpError(404, 'No report called ' + req.params.name);
 
   // queries.sql uses the session variable @member_id (handy in MySQL Workbench).
@@ -30,7 +40,9 @@ router.get('/:name', async (req, res) => {
     name: report.name,
     title: report.title,
     notes: report.notes,
+    db: 'MySQL',
     sql: report.sql,
+    query: report.sql,
     columns: fields.map((f) => f.name),
     rows,
   });
