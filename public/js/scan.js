@@ -16,9 +16,9 @@ const windowMsg = document.getElementById('windowMsg');
 const codeInput = document.getElementById('codeInput');
 const uidInput = document.getElementById('uidInput');
 const COLOURS = { member_ready: 'green', issue: 'green', return: 'green', info: 'grey', rejected: 'red', unregistered: 'red' };
-const lastScans = [];
 let windowTimer = null;
 
+// The ONE function every scan goes through - NFC card taps, typed card UIDs and Book IDs.
 // body is {uid: ...} for a card or {book_code: ...} for a Book ID
 async function sendScan(body) {
   const shown = body.uid || body.book_code;
@@ -29,14 +29,29 @@ async function sendScan(body) {
     const r = await api('/api/scan', { method: 'POST', body: body });
     resultBox.className = 'msg ' + (COLOURS[r.action] || 'grey');
     resultBox.innerHTML = '<b>' + esc(r.action.replace('_', ' ').toUpperCase()) + '</b><br>' + esc(r.message);
-    addToHistory(r.scanned_code, r.action, r.message);
     afterResult(r);
   } catch (err) {
     resultBox.className = 'msg red';
     resultBox.textContent = 'Error: ' + err.message;
-    addToHistory(shown, 'error', err.message);
+  }
+  await loadRecent(); // refresh "Last 5 scans" from the database after every scan
+}
+
+// "Last 5 scans" of THIS device, read from scan_logs (GET /api/scans/recent).
+// Because it comes from the database it survives a page reload.
+async function loadRecent() {
+  const box = document.getElementById('history');
+  try {
+    const rows = await api('/api/scans/recent?device_id=' + encodeURIComponent(deviceId) + '&limit=5');
+    for (const r of rows) r.when = indianDate(r.scanned_at).slice(0, 5) + ' ' + String(r.scanned_at).slice(11, 19);
+    box.innerHTML = rows.length
+      ? makeTable(rows, [['when', 'Time'], ['scanned_code', 'Card / Book ID'], ['action', 'Result'], ['message', 'Message']])
+      : '<p class="small">No scans from this device yet.</p>';
+  } catch (err) {
+    box.innerHTML = '<p class="err">Could not load recent scans: ' + esc(err.message) + '</p>';
   }
 }
+loadRecent();
 
 // After a card is accepted, the next Book ID within 60 s is issued to that member.
 function afterResult(r) {
@@ -54,13 +69,6 @@ function afterResult(r) {
   }
 }
 
-function addToHistory(code, action, message) {
-  lastScans.unshift({ time: new Date().toLocaleTimeString('en-IN'), code: code, action: action, message: message });
-  if (lastScans.length > 5) lastScans.pop();
-  document.getElementById('history').innerHTML = makeTable(lastScans, [
-    ['time', 'Time'], ['code', 'Card / Book ID'], ['action', 'Result'], ['message', 'Message'],
-  ]);
-}
 
 // ---------- Step 1: typed card UID (works on any browser) ----------
 document.getElementById('cardForm').addEventListener('submit', (e) => {

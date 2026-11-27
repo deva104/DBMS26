@@ -68,27 +68,29 @@ INSERT INTO book_copies (copy_id, book_id, book_code, shelf_location, status, ad
 
 -- ---------- members (18) ----------
 -- 16 students + 2 faculty. max_books: student 3, faculty 5.
+-- Student PRN = admission year (same as joined_on) + 01070 + roll number 001-199.
+-- Faculty keep employee ids (FAC-..).
 -- Yash (9) is blocked for a long overdue book.
 INSERT INTO members (member_id, prn, name, email, phone, department, member_type, rfid_uid, max_books, status, joined_on) VALUES
-  (1,  '2023CS0011', 'Aarav Kulkarni',       'aarav.kulkarni@college.edu.in',  '9822011101', 'CS',    'student', '04:AA:00:01', 3, 'active',  '2023-08-01'),
-  (2,  '2023EN0024', 'Sneha Patil',          'sneha.patil@college.edu.in',     '9822011102', 'ENTC',  'student', '04:AA:00:02', 3, 'active',  '2023-08-01'),
-  (3,  '2022ME0007', 'Rohan Deshmukh',       'rohan.deshmukh@college.edu.in',  '9822011103', 'Mech',  'student', '04:AA:00:03', 3, 'active',  '2022-08-02'),
-  (4,  '2023IT0015', 'Priya Joshi',          'priya.joshi@college.edu.in',     '9822011104', 'IT',    'student', '04:AA:00:04', 3, 'active',  '2023-08-01'),
-  (5,  '2022CV0032', 'Omkar Jadhav',         'omkar.jadhav@college.edu.in',    '9822011105', 'Civil', 'student', '04:AA:00:05', 3, 'active',  '2022-08-02'),
-  (6,  '2024CS0003', 'Ananya Kale',          'ananya.kale@college.edu.in',     '9822011106', 'CS',    'student', '04:AA:00:06', 3, 'active',  '2024-08-05'),
-  (7,  '2023EN0041', 'Siddharth Pawar',      'siddharth.pawar@college.edu.in', '9822011107', 'ENTC',  'student', '04:AA:00:07', 3, 'active',  '2023-08-01'),
-  (8,  '2024IT0019', 'Tanvi Gokhale',        'tanvi.gokhale@college.edu.in',   '9822011108', 'IT',    'student', '04:AA:00:08', 3, 'active',  '2024-08-05'),
-  (9,  '2022ME0028', 'Yash Shinde',          'yash.shinde@college.edu.in',     '9822011109', 'Mech',  'student', '04:AA:00:09', 3, 'blocked', '2022-08-02'),
-  (10, '2023CS0046', 'Isha Bhosale',         'isha.bhosale@college.edu.in',    '9822011110', 'CS',    'student', '04:AA:00:10', 3, 'active',  '2023-08-01'),
-  (11, '2022CV0011', 'Pratik More',          'pratik.more@college.edu.in',     '9822011111', 'Civil', 'student', '04:AA:00:11', 3, 'active',  '2022-08-02'),
-  (12, '2024EN0008', 'Neha Chavan',          'neha.chavan@college.edu.in',     '9822011112', 'ENTC',  'student', '04:AA:00:12', 3, 'active',  '2024-08-05'),
-  (13, '2023IT0037', 'Aditya Sawant',        'aditya.sawant@college.edu.in',   '9822011113', 'IT',    'student', '04:AA:00:13', 3, 'active',  '2023-08-01'),
-  (14, '2024CS0029', 'Kavya Apte',           'kavya.apte@college.edu.in',      '9822011114', 'CS',    'student', '04:AA:00:14', 3, 'active',  '2024-08-05'),
-  (15, 'FAC-CS-104', 'Dr. Meera Deshpande',  'meera.deshpande@college.edu.in', '9822011115', 'CS',    'faculty', '04:AA:00:15', 5, 'active',  '2015-06-15'),
-  (16, 'FAC-ME-211', 'Prof. Sanjay Gaikwad', 'sanjay.gaikwad@college.edu.in',  '9822011116', 'Mech',  'faculty', '04:AA:00:16', 5, 'active',  '2012-07-01'),
+  (1,  '202301070011', 'Aarav Kulkarni',       'aarav.kulkarni@college.edu.in',  '9822011101', 'CS',    'student', '04:AA:00:01', 3, 'active',  '2023-08-01'),
+  (2,  '202301070024', 'Sneha Patil',          'sneha.patil@college.edu.in',     '9822011102', 'ENTC',  'student', '04:AA:00:02', 3, 'active',  '2023-08-01'),
+  (3,  '202201070007', 'Rohan Deshmukh',       'rohan.deshmukh@college.edu.in',  '9822011103', 'Mech',  'student', '04:AA:00:03', 3, 'active',  '2022-08-02'),
+  (4,  '202301070015', 'Priya Joshi',          'priya.joshi@college.edu.in',     '9822011104', 'IT',    'student', '04:AA:00:04', 3, 'active',  '2023-08-01'),
+  (5,  '202201070032', 'Omkar Jadhav',         'omkar.jadhav@college.edu.in',    '9822011105', 'Civil', 'student', '04:AA:00:05', 3, 'active',  '2022-08-02'),
+  (6,  '202401070003', 'Ananya Kale',          'ananya.kale@college.edu.in',     '9822011106', 'CS',    'student', '04:AA:00:06', 3, 'active',  '2024-08-05'),
+  (7,  '202301070041', 'Siddharth Pawar',      'siddharth.pawar@college.edu.in', '9822011107', 'ENTC',  'student', '04:AA:00:07', 3, 'active',  '2023-08-01'),
+  (8,  '202401070019', 'Tanvi Gokhale',        'tanvi.gokhale@college.edu.in',   '9822011108', 'IT',    'student', '04:AA:00:08', 3, 'active',  '2024-08-05'),
+  (9,  '202201070028', 'Yash Shinde',          'yash.shinde@college.edu.in',     '9822011109', 'Mech',  'student', '04:AA:00:09', 3, 'blocked', '2022-08-02'),
+  (10, '202301070046', 'Isha Bhosale',         'isha.bhosale@college.edu.in',    '9822011110', 'CS',    'student', '04:AA:00:10', 3, 'active',  '2023-08-01'),
+  (11, '202201070011', 'Pratik More',          'pratik.more@college.edu.in',     '9822011111', 'Civil', 'student', '04:AA:00:11', 3, 'active',  '2022-08-02'),
+  (12, '202401070008', 'Neha Chavan',          'neha.chavan@college.edu.in',     '9822011112', 'ENTC',  'student', '04:AA:00:12', 3, 'active',  '2024-08-05'),
+  (13, '202301070037', 'Aditya Sawant',        'aditya.sawant@college.edu.in',   '9822011113', 'IT',    'student', '04:AA:00:13', 3, 'active',  '2023-08-01'),
+  (14, '202401070029', 'Kavya Apte',           'kavya.apte@college.edu.in',      '9822011114', 'CS',    'student', '04:AA:00:14', 3, 'active',  '2024-08-05'),
+  (15, 'FAC-CS-104',   'Dr. Meera Deshpande',  'meera.deshpande@college.edu.in', '9822011115', 'CS',    'faculty', '04:AA:00:15', 5, 'active',  '2015-06-15'),
+  (16, 'FAC-ME-211',   'Prof. Sanjay Gaikwad', 'sanjay.gaikwad@college.edu.in',  '9822011116', 'Mech',  'faculty', '04:AA:00:16', 5, 'active',  '2012-07-01'),
   -- REAL NTAG213 cards (UIDs read with the phone's NFC):
-  (17, '2024IT0050', 'Riya Naik',            'riya.naik@college.edu.in',       '9822011117', 'IT',    'student', '04:04:4A:E2:1C:15:91', 3, 'active', '2024-08-05'),  -- card 1
-  (18, '2024EN0052', 'Sahil Bhide',          'sahil.bhide@college.edu.in',     '9822011118', 'ENTC',  'student', '04:F8:2F:E2:1C:15:90', 3, 'active', '2024-08-05');  -- card 2
+  (17, '202401070050', 'Riya Naik',            'riya.naik@college.edu.in',       '9822011117', 'IT',    'student', '04:04:4A:E2:1C:15:91', 3, 'active', '2024-08-05'),  -- card 1
+  (18, '202401070052', 'Sahil Bhide',          'sahil.bhide@college.edu.in',     '9822011118', 'ENTC',  'student', '04:F8:2F:E2:1C:15:90', 3, 'active', '2024-08-05');  -- card 2
 
 -- ---------- issues (20 loans) ----------
 -- Rule used everywhere: due_date = issue date + 14 days.

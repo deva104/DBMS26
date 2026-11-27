@@ -10,7 +10,7 @@ const uid = 'C0:FF:EE:02'; // test member card
 
 async function cleanup() {
   await pool.query("DELETE FROM book_copies WHERE book_code BETWEEN '9990' AND '9999'");
-  await pool.query("DELETE FROM members WHERE prn = 'TEST-CRUD-1'");
+  await pool.query("DELETE FROM members WHERE prn IN ('TEST-CRUD-1', '209901070197')");
   await pool.query("DELETE FROM books WHERE isbn = 'TEST-ISBN-0001'");
   await pool.query("DELETE FROM categories WHERE name LIKE 'TEST Category%'");
 }
@@ -45,6 +45,9 @@ async function main() {
   check('DELETE category that has books -> 409 friendly message', is(r, 409) && /still has books/.test(r.body.error), show(r));
   r = await api('GET', '/api/categories/abc');
   check('GET with bad id -> 400', is(r, 400), show(r));
+  r = await api('GET', '/api/categories');
+  check('GET list has a book count per category (new one has 0)',
+    is(r, 200) && r.body.find((c) => c.category_id === catId)?.books === 0 && r.body.find((c) => c.category_id === 1)?.books > 0, show(r));
 
   // ---------------- books ----------------
   console.log('\nBooks');
@@ -52,6 +55,22 @@ async function main() {
   check('GET list (18 seeded)', is(r, 200) && r.body.length >= 18, show(r));
   r = await api('GET', '/api/books?q=Database');
   check('GET list ?q=Database finds the DBMS book', is(r, 200) && r.body.some((b) => b.book_id === 1), show(r));
+  // search: one value matched against title / author / ISBN / publisher / category / Book ID
+  const ids = (res) => (res.body || []).map((b) => b.book_id).sort((a, b) => a - b).join(',');
+  r = await api('GET', '/api/books?q=1022');
+  check('search by Book ID 1022 -> only "Design of Steel Structures" (book 15)', is(r, 200) && ids(r) === '15', show(r));
+  r = await api('GET', '/api/books?q=978-93-5532-503-6');
+  check('search by ISBN with hyphens -> book 1', is(r, 200) && ids(r) === '1', show(r));
+  r = await api('GET', '/api/books?q=9789355325036');
+  check('search by ISBN without hyphens -> book 1', is(r, 200) && ids(r) === '1', show(r));
+  r = await api('GET', '/api/books?q=Khanna');
+  check('search by publisher (Khanna) -> book 16', is(r, 200) && ids(r) === '16', show(r));
+  r = await api('GET', '/api/books?q=Civil%20Engineering');
+  check('search by category name -> books 14, 15', is(r, 200) && ids(r) === '14,15', show(r));
+  r = await api('GET', '/api/books?q=Silberschatz');
+  check('search by author -> books 1, 2', is(r, 200) && ids(r) === '1,2', show(r));
+  r = await api('GET', '/api/books?q=zzzz-no-such-book');
+  check('search with no match -> empty list', is(r, 200) && r.body.length === 0, show(r));
   const book = { isbn: 'TEST-ISBN-0001', title: 'TEST Book', author: 'Test Author', publisher: 'Test Press', pub_year: 2024, category_id: catId };
   r = await api('POST', '/api/books', book);
   check('POST create -> 201', is(r, 201), show(r));
@@ -73,6 +92,17 @@ async function main() {
   console.log('\nCopies');
   r = await api('GET', '/api/copies/next-code');
   check('GET next-code -> next free 4-digit Book ID (1026 after seed)', is(r, 200) && /^[0-9]{4}$/.test(r.body.next_code), show(r));
+  r = await api('GET', '/api/copies/code/1001');
+  check('GET copy by Book ID 1001 -> issued, with borrower name, PRN, phone, email',
+    is(r, 200) && r.body.status === 'issued' && r.body.borrower === 'Aarav Kulkarni' && r.body.prn === '202301070011' && r.body.phone && r.body.email && r.body.due_date, show(r));
+  r = await api('GET', '/api/copies/code/1022');
+  check('GET copy by Book ID 1022 -> available, no borrower', is(r, 200) && r.body.status === 'available' && r.body.borrower === null, show(r));
+  r = await api('GET', '/api/copies/code/9999');
+  check('GET copy by unknown Book ID -> 404 "No book with ID 9999"', is(r, 404) && r.body.error === 'No book with ID 9999', show(r));
+  r = await api('GET', '/api/copies/code/12');
+  check('GET copy by 2-digit Book ID -> 400', is(r, 400), show(r));
+  r = await api('GET', '/api/copies?book_id=1');
+  check('GET copies of book 1 -> issued copy 1001 shows its borrower', is(r, 200) && r.body.find((c) => c.book_code === '1001')?.borrower === 'Aarav Kulkarni', show(r));
   r = await api('POST', '/api/copies', { book_id: bookId, book_code: code, shelf_location: 'T-1' });
   check('POST create with Book ID 9991 -> 201', is(r, 201) && r.body.book_code === code, show(r));
   const copyId = r.body.copy_id;
@@ -141,12 +171,50 @@ async function main() {
   r = await api('GET', `/api/members/${memberId}`);
   check('GET deleted member -> 404', is(r, 404), show(r));
 
+  // student PRN rule: 4-digit year + 01070 + roll 001-199 (backend check + CHECK constraint)
+  const stu = { prn: '209901070197', name: 'TEST Student', email: 'test.student@college.edu.in', department: 'ENTC', member_type: 'student' };
+  const prnMsg = /PRN must look like 202401070086, last 3 digits 001-199/;
+  for (const bad of ['2024CS0099', '202401070000', '202401070200', '2024010700861', '202401080086']) {
+    r = await api('POST', '/api/members', { ...stu, prn: bad });
+    check(`POST student with PRN ${bad} -> 400 clear message`, is(r, 400) && prnMsg.test(r.body.error), show(r));
+  }
+  r = await api('POST', '/api/members', stu);
+  check('POST student with PRN 209901070197 -> 201 (max_books 3)', is(r, 201) && r.body.max_books === 3, show(r));
+  const stuId = r.body.member_id;
+  r = await api('PUT', `/api/members/${stuId}`, { ...stu, prn: 'FAC-XX-1' });
+  check('PUT student to a faculty-style PRN -> 400', is(r, 400) && prnMsg.test(r.body.error), show(r));
+  r = await api('PUT', `/api/members/${stuId}`, { ...stu, prn: 'FAC-XX-1', member_type: 'faculty' });
+  check('PUT same member as faculty with employee id -> 200', is(r, 200), show(r));
+  r = await api('DELETE', `/api/members/${stuId}`);
+  check('DELETE test student -> 200', is(r, 200), show(r));
+
+  // search: one value matched against name, PRN, email, phone, department, card UID
+  const names = (res) => (res.body || []).map((m) => m.name).join(',');
+  r = await api('GET', '/api/members?q=202401070050');
+  check('search by PRN -> Riya Naik', is(r, 200) && names(r) === 'Riya Naik', show(r));
+  r = await api('GET', '/api/members?q=sahil.bhide@');
+  check('search by email -> Sahil Bhide', is(r, 200) && names(r) === 'Sahil Bhide', show(r));
+  r = await api('GET', '/api/members?q=9822011101');
+  check('search by phone -> Aarav Kulkarni', is(r, 200) && names(r) === 'Aarav Kulkarni', show(r));
+  r = await api('GET', '/api/members?q=ENTC');
+  check('search by department ENTC -> only ENTC members', is(r, 200) && r.body.length >= 4 && r.body.every((m) => m.department === 'ENTC'), show(r));
+  r = await api('GET', '/api/members?q=04:04:4A');
+  check('search by card UID with colons -> Riya Naik', is(r, 200) && names(r) === 'Riya Naik', show(r));
+  r = await api('GET', '/api/members?q=04f82f');
+  check('search by card UID without colons, lower case -> Sahil Bhide', is(r, 200) && names(r) === 'Sahil Bhide', show(r));
+  r = await api('GET', '/api/members?q=nobody-like-this');
+  check('search with no match -> empty list', is(r, 200) && r.body.length === 0, show(r));
+  r = await api('GET', '/api/members/1');
+  check('GET member 1 -> current books carry days_late (for contact messages)', is(r, 200) && r.body.current_books.every((b) => 'days_late' in b), show(r));
+
   // ---------------- issues & fines ----------------
   console.log('\nIssues and fines');
   r = await api('GET', '/api/issues?status=open');
   check('GET /api/issues?status=open (rows carry the Book ID)', is(r, 200) && r.body.every((i) => i.return_date === null && /^[0-9]{4}$/.test(i.book_code)), show(r));
   r = await api('GET', '/api/issues?status=overdue');
   check('GET /api/issues?status=overdue (all overdue)', is(r, 200) && r.body.length > 0 && r.body.every((i) => i.state === 'overdue'), show(r));
+  check('   overdue rows include member PRN, phone and email (contact buttons)',
+    r.body.every((i) => i.prn && /^[6-9][0-9]{9}$/.test(i.phone) && /@/.test(i.email) && i.days_late > 0), show(r));
   r = await api('GET', '/api/issues?status=all');
   check('GET /api/issues?status=all', is(r, 200) && r.body.length >= 20, show(r));
   r = await api('GET', '/api/issues?status=bad');

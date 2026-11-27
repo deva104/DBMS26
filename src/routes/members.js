@@ -3,11 +3,18 @@ const router = require('express').Router();
 const { pool } = require('../db');
 const { httpError, toId, text, int, oneOf, normalizeUid } = require('../helpers');
 
+// Student PRN = 4-digit admission year + '01070' + roll number 001-199 (e.g. 202401070086).
+// Same rule as the CHECK constraint chk_members_prn in schema.sql.
+const STUDENT_PRN = /^20[0-9]{2}01070(00[1-9]|0[1-9][0-9]|1[0-9][0-9])$/;
+const PRN_MESSAGE = 'PRN must look like 202401070086, last 3 digits 001-199';
+
 // Read and check the fields of a member from the request body.
 function readMember(body = {}) {
   const memberType = oneOf(body, 'member_type', ['student', 'faculty'], 'student');
+  const prn = text(body, 'prn', { required: true, max: 20 });
+  if (memberType === 'student' && !STUDENT_PRN.test(prn)) throw httpError(400, PRN_MESSAGE);
   return {
-    prn: text(body, 'prn', { required: true, max: 20 }),
+    prn,
     name: text(body, 'name', { required: true, max: 100 }),
     email: text(body, 'email', { required: true, max: 100 }),
     phone: text(body, 'phone', { max: 10 }),
@@ -20,9 +27,15 @@ function readMember(body = {}) {
   };
 }
 
-// GET /api/members?q=word  - list with books out and unpaid fines (correlated subqueries)
+// GET /api/members?q=text  - list with books out and unpaid fines (correlated subqueries).
+// One search value is matched against name, PRN, email, phone, department and card UID.
+// Note: LIKE '%text%' starts with a wildcard, so MySQL cannot use a normal B-tree
+// index and scans the table. That is fine for a college library (a few thousand
+// members); a much bigger system would use a FULLTEXT index instead.
 router.get('/', async (req, res) => {
-  const like = '%' + (req.query.q || '') + '%';
+  const q = String(req.query.q || '').trim();
+  const like = '%' + q + '%';
+  const uidLike = '%' + q.replace(/[:\s-]/g, '') + '%'; // card UID typed with or without colons
   const [rows] = await pool.execute(
     `SELECT m.member_id, m.prn, m.name, m.email, m.phone, m.department, m.member_type,
             m.rfid_uid, m.max_books, m.status, m.joined_on,
@@ -32,9 +45,10 @@ router.get('/', async (req, res) => {
               JOIN issues i ON i.issue_id = f.issue_id
               WHERE i.member_id = m.member_id AND f.status = 'unpaid') AS unpaid_fines
      FROM members m
-     WHERE m.name LIKE ? OR m.prn LIKE ? OR m.department LIKE ?
+     WHERE m.name LIKE ? OR m.prn LIKE ? OR m.email LIKE ? OR m.phone LIKE ?
+        OR m.department LIKE ? OR REPLACE(m.rfid_uid, ':', '') LIKE ?
      ORDER BY m.member_id`,
-    [like, like, like]
+    [like, like, like, like, like, uidLike]
   );
   res.json(rows);
 });
@@ -45,7 +59,8 @@ router.get('/:id', async (req, res) => {
   const [members] = await pool.execute('SELECT * FROM members WHERE member_id = ?', [id]);
   if (members.length === 0) throw httpError(404, 'Member not found');
   const [books] = await pool.execute(
-    `SELECT i.issue_id, b.title, c.book_code, i.issue_date, i.due_date
+    `SELECT i.issue_id, b.title, c.book_code, i.issue_date, i.due_date,
+            CASE WHEN i.due_date < CURDATE() THEN DATEDIFF(CURDATE(), i.due_date) ELSE 0 END AS days_late
      FROM issues i
      JOIN book_copies c ON c.copy_id = i.copy_id
      JOIN books b       ON b.book_id = c.book_id

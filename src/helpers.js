@@ -87,6 +87,7 @@ const FK_MESSAGES = {
 const CHECK_MESSAGES = {
   chk_books_year: 'pub_year must be between 1900 and 2100',
   chk_copies_code: 'Book ID must be exactly 4 digits, like 1001',
+  chk_members_prn: 'PRN must look like 202401070086, last 3 digits 001-199',
   chk_members_dept: 'department must be one of ENTC, CS, IT, Mech, Civil',
   chk_members_max: 'max_books must be between 1 and 10',
   chk_members_email: 'email is not a valid address',

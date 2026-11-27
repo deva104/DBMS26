@@ -25,6 +25,7 @@ app.use('/api/books', require('./routes/books'));
 app.use('/api/copies', require('./routes/copies'));
 app.use('/api/members', require('./routes/members'));
 app.use('/api/scan', require('./routes/scan'));
+app.use('/api/scans', require('./routes/scans')); // /api/scans/recent
 app.use('/api/reports', require('./routes/reports'));
 app.use('/api/activity', require('./routes/activity'));
 app.use('/api', require('./routes/circulation')); // /api/issues, /api/fines

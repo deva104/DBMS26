@@ -19,7 +19,7 @@ router.get('/issues', async (req, res) => {
 
   const [rows] = await pool.execute(
     `SELECT i.issue_id, i.copy_id, c.book_code, b.title,
-            i.member_id, m.name AS member, m.department,
+            i.member_id, m.name AS member, m.prn, m.department, m.phone, m.email,
             i.issue_date, i.due_date, i.return_date,
             CASE WHEN i.return_date IS NOT NULL THEN 'returned'
                  WHEN i.due_date < CURDATE()    THEN 'overdue'

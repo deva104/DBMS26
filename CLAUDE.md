@@ -1,5 +1,19 @@
 # CLAUDE.md - Project brief (follow this throughout)
 
+=== CHANGES (2026-11-27, second round) ===
+- Student PRN = 4-digit admission year + '01070' + roll 001-199 (e.g. 202401070086):
+  CHECK chk_members_prn (students only; faculty keep FAC-xx-nnn), same check in the API
+  ("PRN must look like 202401070086, last 3 digits 001-199") and on the member form.
+- Members and Books pages: a separate search box at the top (one value, search-as-you-type,
+  Enter works); Add / edit form below the results. GET /api/members?q= (name, PRN, email,
+  phone, dept, card UID) and GET /api/books?q= (title, author, ISBN, publisher, category,
+  exact Book ID via EXISTS). GET /api/copies/code/:code = one copy + current borrower.
+- Contact links (Call tel:+91, WhatsApp wa.me/91, Email mailto) on every overdue / issued
+  row; /api/issues returns prn, phone, email. Signature "- MITAoE Library".
+- "Last 5 scans" comes from GET /api/scans/recent?device_id=&limit=5 (scan_logs), loaded on
+  page open and after every scan.
+- Categories: Delete button only when the category has 0 books (FK RESTRICT stays).
+
 === DESIGN CHANGE (2026-11-27) - overrides the original brief below ===
 NO book stickers any more. RFID is used ONLY for member cards. 2 real NTAG213 student cards:
   member 17 Riya Naik            = 04:04:4A:E2:1C:15:91  (card 1)

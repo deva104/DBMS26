@@ -4,18 +4,37 @@ const router = require('express').Router();
 const { pool } = require('../db');
 const { httpError, toId, text, bookCode } = require('../helpers');
 
+// Copy + book + (only if the copy is out) the open loan and the borrower's contact details.
+// The LEFT JOINs give NULL borrower columns for copies on the shelf.
+const COPY_WITH_BORROWER = `
+  SELECT bc.copy_id, bc.book_id, b.title, b.author, b.isbn, bc.book_code, bc.shelf_location,
+         bc.status, bc.added_on,
+         i.issue_id, i.issue_date, i.due_date,
+         CASE WHEN i.issue_id IS NULL THEN NULL
+              WHEN i.due_date < CURDATE() THEN DATEDIFF(CURDATE(), i.due_date) ELSE 0 END AS days_late,
+         m.member_id, m.name AS borrower, m.prn, m.phone, m.email
+  FROM book_copies bc
+  JOIN books b        ON b.book_id   = bc.book_id
+  LEFT JOIN issues i  ON i.copy_id   = bc.copy_id AND i.return_date IS NULL
+  LEFT JOIN members m ON m.member_id = i.member_id`;
+
 // GET /api/copies?book_id=3  - all copies, or only the copies of one book
 router.get('/', async (req, res) => {
   const bookId = req.query.book_id ? toId(req.query.book_id, 'book_id') : 0;
-  const [rows] = await pool.execute(
-    `SELECT bc.copy_id, bc.book_id, b.title, bc.book_code, bc.shelf_location, bc.status, bc.added_on
-     FROM book_copies bc
-     JOIN books b ON b.book_id = bc.book_id
-     WHERE ? = 0 OR bc.book_id = ?
-     ORDER BY bc.book_code`,
-    [bookId, bookId]
-  );
+  const [rows] = await pool.execute(`${COPY_WITH_BORROWER} WHERE ? = 0 OR bc.book_id = ? ORDER BY bc.book_code`, [
+    bookId,
+    bookId,
+  ]);
   res.json(rows);
+});
+
+// GET /api/copies/code/1001  - one copy by its 4-digit Book ID, with who has it
+// (used when someone searches a Book ID on the Books page). UNIQUE book_code -> 1 row.
+router.get('/code/:code', async (req, res) => {
+  const code = bookCode(req.params.code, 'Book ID');
+  const [rows] = await pool.execute(`${COPY_WITH_BORROWER} WHERE bc.book_code = ?`, [code]);
+  if (rows.length === 0) throw httpError(404, `No book with ID ${code}`);
+  res.json(rows[0]);
 });
 
 // GET /api/copies/next-code  - the next free 4-digit Book ID for a new copy.

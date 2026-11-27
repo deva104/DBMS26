@@ -53,6 +53,49 @@ function fillForm(form, obj) {
   }
 }
 
+// '2026-11-30' (or '2026-11-30 10:15:00') -> '30-11-2026'
+function indianDate(value) {
+  const p = String(value || '').slice(0, 10).split('-');
+  return p.length === 3 ? p[2] + '-' + p[1] + '-' + p[0] : '';
+}
+
+// Call / WhatsApp / Email links for the borrower of a book that is out.
+// b = { name, phone, email, title, code, due, daysLate }
+function contactLinks(b) {
+  if (!b.name) return '';
+  const due = indianDate(b.due);
+  const late = Number(b.daysLate) > 0;
+  const msg = late
+    ? `Hello ${b.name}, the library book "${b.title}" (Book ID ${b.code}) was due on ${due}. ` +
+      `It is ${b.daysLate} days late, fine so far Rs ${b.daysLate * 2}. Please return it soon. - MITAoE Library`
+    : `Hello ${b.name}, a reminder that the library book "${b.title}" (Book ID ${b.code}) ` +
+      `is due on ${due}. Please return it on time. - MITAoE Library`;
+  const subject = late ? `Overdue library book: ${b.title}` : `Library book due on ${due}`;
+  let html = '';
+  if (b.phone) {
+    html += `<a class="btn" href="tel:+91${esc(b.phone)}">Call</a>`;
+    html += `<a class="btn" href="https://wa.me/91${esc(b.phone)}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">WhatsApp</a>`;
+  }
+  if (b.email) {
+    html += `<a class="btn" href="mailto:${esc(b.email)}?subject=${encodeURIComponent(subject)}&amp;body=${encodeURIComponent(msg)}">Email</a>`;
+  }
+  return html;
+}
+
+// Run fn(text) while the user types (after a short pause), and at once on Enter / Search.
+function wireSearch(form, input, fn) {
+  let timer = null;
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(input.value.trim()), 300);
+  });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    clearTimeout(timer);
+    fn(input.value.trim());
+  });
+}
+
 // Show a message in an element (class ok / err).
 function say(el, text, isError) {
   el.className = isError ? 'err' : 'ok';

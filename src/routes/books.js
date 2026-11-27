@@ -15,9 +15,16 @@ function readBook(body = {}) {
   };
 }
 
-// GET /api/books?q=word  - list with category name and copy counts
+// GET /api/books?q=text  - list with category name and copy counts.
+// One search value is matched against title, author, ISBN (with or without hyphens),
+// publisher, category name, or the exact 4-digit Book ID of any copy (EXISTS subquery).
+// Note: LIKE '%text%' starts with a wildcard, so MySQL cannot use a normal B-tree
+// index and scans the table. That is fine for a library of this size (hundreds of
+// titles); the Book ID match uses the UNIQUE index on book_code.
 router.get('/', async (req, res) => {
-  const like = '%' + (req.query.q || '') + '%';
+  const q = String(req.query.q || '').trim();
+  const like = '%' + q + '%';
+  const isbnLike = '%' + q.replace(/[-\s]/g, '') + '%';
   const [rows] = await pool.execute(
     `SELECT b.book_id, b.isbn, b.title, b.author, b.publisher, b.pub_year,
             b.category_id, c.name AS category,
@@ -26,10 +33,13 @@ router.get('/', async (req, res) => {
      FROM books b
      JOIN categories c        ON c.category_id = b.category_id
      LEFT JOIN book_copies bc ON bc.book_id    = b.book_id
-     WHERE b.title LIKE ? OR b.author LIKE ? OR b.isbn LIKE ?
+     WHERE b.title LIKE ? OR b.author LIKE ? OR REPLACE(b.isbn, '-', '') LIKE ?
+        OR b.publisher LIKE ? OR c.name LIKE ?
+        OR EXISTS (SELECT 1 FROM book_copies x
+                   WHERE x.book_id = b.book_id AND x.book_code = ?)
      GROUP BY b.book_id, c.name
      ORDER BY b.title`,
-    [like, like, like]
+    [like, like, isbnLike, like, like, q]
   );
   res.json(rows);
 });

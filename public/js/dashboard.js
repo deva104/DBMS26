@@ -5,15 +5,23 @@ let lastId = 0; // newest scan_logs.log_id we have shown
 let lastCounts = ''; // counts from the previous poll, to notice changes
 let logs = [];
 
+// Call / WhatsApp / Email links for one loan row from /api/issues
+function loanLinks(r) {
+  return contactLinks({ name: r.member, phone: r.phone, email: r.email, title: r.title, code: r.book_code, due: r.due_date, daysLate: r.days_late });
+}
+
 async function loadLists() {
   const [open, overdue] = await Promise.all([api('/api/issues?status=open'), api('/api/issues?status=overdue')]);
-  document.getElementById('overdue').innerHTML = makeTable(overdue, [
-    ['member', 'Member'], ['department', 'Dept'], ['title', 'Book'], ['book_code', 'Book ID'],
-    ['due_date', 'Due'], ['days_late', 'Days late'],
-  ]);
-  document.getElementById('issued').innerHTML = makeTable(open, [
-    ['member', 'Member'], ['title', 'Book'], ['book_code', 'Book ID'], ['issue_date', 'Issued'], ['due_date', 'Due'], ['state', 'State'],
-  ]);
+  document.getElementById('overdue').innerHTML = makeTable(
+    overdue,
+    [['member', 'Member'], ['prn', 'PRN'], ['title', 'Book'], ['book_code', 'Book ID'], ['due_date', 'Due'], ['days_late', 'Days late']],
+    loanLinks
+  );
+  document.getElementById('issued').innerHTML = makeTable(
+    open,
+    [['member', 'Member'], ['title', 'Book'], ['book_code', 'Book ID'], ['issue_date', 'Issued'], ['due_date', 'Due'], ['state', 'State']],
+    loanLinks
+  );
 }
 
 function showCounts(c) {

@@ -1,5 +1,5 @@
 EXPLAIN output AFTER creating db/indexes.sql
-Generated: 27/11/2026, 8:08:58 pm IST
+Generated: 27/11/2026, 8:38:05 pm IST
 
 ==============================================================================
 A. Books member 1 currently holds (borrow-limit check, runs on every issue)
@@ -62,7 +62,23 @@ SELECT log_id, scanned_code, action FROM scan_logs WHERE device_id = 'desk-pc-01
 Plan (FORMAT=TREE):
 -> Limit: 1 row(s)  (cost=0.71 rows=0.333)
     -> Filter: (scan_logs.scan_type = 'member')  (cost=0.71 rows=0.333)
-        -> Index range scan on scan_logs using idx_scan_device_time over (device_id = 'desk-pc-01' AND '2026-11-27 20:07:59' <= scanned_at) (reverse), with index condition: ((scan_logs.device_id = 'desk-pc-01') and (scan_logs.scanned_at >= <cache>((now() - interval 60 second))))  (cost=0.71 rows=1)
+        -> Index range scan on scan_logs using idx_scan_device_time over (device_id = 'desk-pc-01' AND '2026-11-27 20:37:05' <= scanned_at) (reverse), with index condition: ((scan_logs.device_id = 'desk-pc-01') and (scan_logs.scanned_at >= <cache>((now() - interval 60 second))))  (cost=0.71 rows=1)
+
+
+==============================================================================
+D2. Last 5 scans of one device (scan page history, same index as D)
+SELECT log_id, scanned_code, action, message, scanned_at FROM scan_logs WHERE device_id = 'desk-pc-01' ORDER BY scanned_at DESC, log_id DESC LIMIT 5
+
++----+-------------+-----------+------------+------+----------------------+----------------------+---------+-------+------+----------+---------------------+
+| id | select_type | table     | partitions | type | possible_keys        | key                  | key_len | ref   | rows | filtered | Extra               |
++----+-------------+-----------+------------+------+----------------------+----------------------+---------+-------+------+----------+---------------------+
+| 1  | SIMPLE      | scan_logs | NULL       | ref  | idx_scan_device_time | idx_scan_device_time | 162     | const | 23   | 100      | Backward index scan |
++----+-------------+-----------+------------+------+----------------------+----------------------+---------+-------+------+----------+---------------------+
+1 row
+
+Plan (FORMAT=TREE):
+-> Limit: 5 row(s)  (cost=3.05 rows=5)
+    -> Index lookup on scan_logs using idx_scan_device_time (device_id='desk-pc-01') (reverse)  (cost=3.05 rows=23)
 
 
 ==============================================================================

@@ -12,7 +12,12 @@ DBMS mini project for a college library.
 Features:
 - 7 related tables, PK / FK / UNIQUE / CHECK constraints, a generated column
 - full CRUD for members, books, copies, categories
-- scan desk: card tap (step 1) + Book ID (step 2) with **transactions** (issue / return / fine)
+- scan desk: card tap (step 1) + Book ID (step 2) with **transactions** (issue / return / fine);
+  "Last 5 scans" of the phone is read from the database, so it survives a reload
+- one-box **search**: members by name / PRN / email / phone / dept / card UID; books by
+  title / author / ISBN / publisher / category / Book ID (shows who holds that copy)
+- **contact borrowers**: Call, WhatsApp and Email links with a pre-filled reminder or overdue
+  message on every overdue / issued book
 - 3 indexes with EXPLAIN before / after, 7 report queries
 - plain HTML pages: scan desk, dashboard (live, polls every 2 s), members, books, reports
 
@@ -66,8 +71,8 @@ Needs Node.js 20+ and an Aiven MySQL service (free plan).
 | `npm run db:indexes` | EXPLAIN before -> creates indexes -> EXPLAIN after (run right after db:setup) |
 | `npm run db:queries` | runs the 7 queries, saves `db/outputs/query_results.txt` |
 | `npm start` | starts the website on http://localhost:3000 |
-| `npm run test:scan` | end-to-end scan desk test against the real DB (34 checks) |
-| `npm run test:crud` | smoke test of every API route (71 checks) |
+| `npm run test:scan` | end-to-end scan desk test against the real DB (38 checks) |
+| `npm run test:crud` | smoke test of every API route, PRN rule, search, contact data (102 checks) |
 | `TEST_URL=https://lms-rfid.onrender.com npm run test:scan` | run a test suite against the deployed app instead (same DB) |
 
 The two test scripts create their own `TEST` rows (test Book IDs 9990-9999) and delete them at the end.
@@ -122,13 +127,15 @@ The other 16 members have fake UIDs `04:AA:00:01`-`04:AA:00:16`, which you can t
 
 | method + path | purpose |
 |---|---|
-| `GET/POST /api/members`, `GET/PUT/DELETE /api/members/:id` | members CRUD (`?q=` search) |
-| `GET/POST /api/books`, `GET/PUT/DELETE /api/books/:id` | books CRUD (`?q=` search) |
-| `GET/POST /api/copies`, `GET/PUT/DELETE /api/copies/:id` | copies CRUD by `book_code` (`?book_id=`) |
+| `GET/POST /api/members`, `GET/PUT/DELETE /api/members/:id` | members CRUD; `?q=` matches name, PRN, email, phone, dept, card UID |
+| `GET/POST /api/books`, `GET/PUT/DELETE /api/books/:id` | books CRUD; `?q=` matches title, author, ISBN, publisher, category, Book ID |
+| `GET/POST /api/copies`, `GET/PUT/DELETE /api/copies/:id` | copies CRUD by `book_code` (`?book_id=`); issued copies include the borrower |
+| `GET /api/copies/code/:code` | one copy by 4-digit Book ID, with borrower name, PRN, phone, email, due date |
 | `GET /api/copies/next-code` | next free 4-digit Book ID |
+| `GET /api/scans/recent?device_id=..&limit=5` | last scans of one phone (scan page history) |
 | `GET/POST /api/categories`, `GET/PUT/DELETE /api/categories/:id` | categories CRUD |
 | `POST /api/scan` `{uid, device_id}` or `{book_code, device_id}` | card tap or Book ID -> `{action, message, member?, book?, due_date?, fine?}` |
-| `GET /api/issues?status=open\|overdue\|all` | loans |
+| `GET /api/issues?status=open\|overdue\|all` | loans, with member PRN, phone and email (for contact links) |
 | `GET /api/fines?status=unpaid\|paid\|all`, `POST /api/fines/:id/pay` | fines |
 | `GET /api/reports`, `GET /api/reports/:name` | the 7 report queries |
 | `GET /api/activity?since=<log_id>` | new scans + dashboard counts (polling) |
@@ -166,7 +173,7 @@ Suggested split: **Student 1** schema + ER + constraints, **Student 2** indexes 
 | categories | a subject | `name` UNIQUE |
 | books | a **title** | `isbn` UNIQUE, FK category |
 | book_copies | a **physical copy** | `book_code` CHAR(4) UNIQUE + CHECK 4 digits, `status` ENUM, FK book |
-| members | a student / faculty | `prn`, `email`, `rfid_uid` (card) UNIQUE; `max_books` 3 / 5 |
+| members | a student / faculty | `prn`, `email`, `rfid_uid` (card) UNIQUE; student PRN CHECK; `max_books` 3 / 5 |
 | issues | one **loan** | FK copy + FK member; `return_date NULL` = still out |
 | fines | a fine for one late loan | `issue_id` UNIQUE -> at most one fine per loan |
 | scan_logs | every card tap / Book ID entered | `scanned_code` = card UID or Book ID; **no FK on purpose** (unknown ones are logged too) |
@@ -183,6 +190,24 @@ Suggested split: **Student 1** schema + ER + constraints, **Student 2** indexes 
   10 digits starting 6-9, department is one of 5, email contains @, pub_year range,
   `max_books` 1-10, `due_date > issue date`, `return_date >= issue_date`, `amount > 0`, a paid
   fine must have `paid_on`.
+- **Student PRN CHECK** (a rule that depends on another column):
+  ```sql
+  CONSTRAINT chk_members_prn CHECK (member_type <> 'student'
+      OR REGEXP_LIKE(prn, '^20[0-9]{2}01070(00[1-9]|0[1-9][0-9]|1[0-9][0-9])$'))
+  ```
+  Read it as "if student then PRN must match". `20[0-9]{2}` = admission year, `01070` = fixed
+  part, the last group = roll number 001-199 (000 and 200+ are rejected). Faculty rows skip
+  the rule and keep employee ids like `FAC-EN-117`. The backend checks the same pattern first,
+  so the user gets "PRN must look like 202401070086, last 3 digits 001-199".
+- **Why can a category with books not be deleted?** `books.category_id` is a FOREIGN KEY with
+  `ON DELETE RESTRICT`. Deleting the category would leave books pointing to nothing (or, with
+  CASCADE, silently delete the books and their loan history). The Books page only shows
+  *Delete* for categories with 0 books (the list query counts them with `LEFT JOIN ... COUNT`),
+  and the database still refuses it if someone tries through the API.
+- **ISBN vs Book ID**: ISBN identifies a **title/edition**, so it is the same for all 3 copies
+  of a book and lives in `books`. The Book ID identifies **one physical copy**, so it lives in
+  `book_copies`. Issuing, returning and fines are about a physical copy, so `issues` points
+  to `copy_id`, never to the ISBN.
 - **Generated column** `issues.open_copy_id = IF(return_date IS NULL, copy_id, NULL)` with
   UNIQUE: a copy can never have two open loans. UNIQUE allows many NULLs, so old
   returned loans don't clash.
@@ -196,6 +221,7 @@ Suggested split: **Student 1** schema + ER + constraints, **Student 2** indexes 
 | `issues(member_id, return_date)` | books a member holds now (runs on **every** issue) | ref on FK index, 4 rows -> ref on both columns, 2 rows, **"Using index" (covering)** |
 | `issues(return_date, due_date)` | overdue report, due-soon list | **ALL** (full scan, 20 rows) -> **range**, 4 rows |
 | `scan_logs(device_id, scanned_at)` | 60-second issue window (runs on **every** Book ID entered) | **ALL** 31 rows + filesort -> **range** 1 row, backward index scan, no filesort |
+| (same index) | "Last 5 scans" of one phone (`/api/scans/recent`) | **ref** on device_id, read backwards = newest first, no filesort |
 | (already there) UNIQUE `rfid_uid`, UNIQUE `book_code` | card tap lookup / Book ID lookup | **const**, 1 row: UNIQUE already creates an index |
 
 Why `(return_date, due_date)` and not just `due_date`: every **old returned** loan also
@@ -218,6 +244,31 @@ Composite index rule: equality column first, then range / sort column (leftmost 
 | Q7 | titles with zero available copies | LEFT JOIN + `GROUP BY` + **HAVING**, `COALESCE` for books with no copies |
 
 WHERE filters rows **before** grouping; HAVING filters groups **after** (Q7).
+
+### Search queries (Members and Books pages)
+
+One search box sends one value `q`; the API compares it with many columns using OR:
+
+```sql
+-- members (src/routes/members.js)
+WHERE m.name LIKE ? OR m.prn LIKE ? OR m.email LIKE ? OR m.phone LIKE ?
+   OR m.department LIKE ? OR REPLACE(m.rfid_uid, ':', '') LIKE ?     -- UID with or without ':'
+
+-- books (src/routes/books.js)
+WHERE b.title LIKE ? OR b.author LIKE ? OR REPLACE(b.isbn, '-', '') LIKE ?   -- ISBN with or without '-'
+   OR b.publisher LIKE ? OR c.name LIKE ?
+   OR EXISTS (SELECT 1 FROM book_copies x                                   -- exact 4-digit Book ID
+              WHERE x.book_id = b.book_id AND x.book_code = ?)
+```
+
+- Every `?` is a prepared-statement parameter (`'%' + q + '%'`), so search text cannot inject SQL.
+- `LIKE '%text%'` starts with a wildcard, so a normal B-tree index cannot be used and MySQL
+  scans the table. For a college library (hundreds of titles, a few thousand members) that
+  takes milliseconds; a huge catalogue would use a `FULLTEXT` index instead.
+- `EXISTS` is a correlated subquery: for each book it asks "is there a copy with this Book ID?".
+  It stops at the first match and uses the UNIQUE index on `book_code`.
+- A 4-digit search also calls `GET /api/copies/code/:code`, which LEFT JOINs the open loan and
+  the member, so the page shows who holds that copy, their PRN, due date and contact links.
 
 ## 4. Data flow of one scan (src/routes/scan.js)
 
@@ -289,3 +340,10 @@ limit at the same time. *Durable*, after COMMIT, InnoDB keeps it even if the ser
   (4 digits) can never look the same.
 - **How does the dashboard update live?** Every 2 s it calls `/api/activity?since=<last log_id>`
   and only gets scans newer than the last one it has (`log_id > ?`, uses the primary key).
+- **Where do the contact buttons get their data?** `/api/issues` joins `members`, so each loan
+  row carries the borrower's phone and email. The page builds plain links: `tel:+91...`,
+  `https://wa.me/91...?text=...` and `mailto:...?subject=...&body=...` with the due date, days
+  late and fine so far (days late x Rs 2) already written into the message.
+- **Why is "Last 5 scans" read from the database?** It used to be kept only in the page's
+  memory, so a reload (or Android discarding the tab) emptied it even though the scans were
+  saved. Now `GET /api/scans/recent` reads this phone's rows from scan_logs.

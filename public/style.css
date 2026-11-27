@@ -26,6 +26,23 @@ th, td { border: 1px solid #ccc; padding: 4px 6px; text-align: left; vertical-al
 th { background: #ececec; }
 td.act { white-space: nowrap; } /* keep Edit / Delete buttons on one line */
 td.act button { font-size: 13px; padding: 2px 6px; }
+
+/* contact links (Call / WhatsApp / Email) look like small buttons */
+a.btn {
+  display: inline-block;
+  font-size: 13px;
+  padding: 1px 6px;
+  margin: 1px 3px 1px 0;
+  border: 1px solid #999;
+  border-radius: 3px;
+  background: #f3f3f3;
+  color: #222;
+  text-decoration: none;
+}
+
+/* the search box sits on its own above the results */
+.search { background: #fffbe8; border-color: #d8c98a; }
+.search input { width: 60%; max-width: 420px; }
 .wrap { overflow-x: auto; } /* wide tables scroll sideways on a phone */
 
 input, select, button { font: inherit; padding: 4px 6px; }

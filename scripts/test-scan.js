@@ -47,8 +47,8 @@ async function main() {
   await cleanup(); // in case an earlier run crashed half-way
   await pool.query(
     `INSERT INTO members (prn, name, email, department, member_type, rfid_uid, max_books, status) VALUES
-     ('TEST-0001', 'Test Active Student',  'test.active@college.edu.in',  'CS', 'student', ?, 3, 'active'),
-     ('TEST-0002', 'Test Blocked Student', 'test.blocked@college.edu.in', 'IT', 'student', ?, 3, 'blocked')`,
+     ('209901070198', 'Test Active Student',  'test.active@college.edu.in',  'CS', 'student', ?, 3, 'active'),
+     ('209901070199', 'Test Blocked Student', 'test.blocked@college.edu.in', 'IT', 'student', ?, 3, 'blocked')`,
     [MEMBER_UID, BLOCKED_UID]
   );
   await pool.query("INSERT INTO book_copies (book_id, book_code, shelf_location) VALUES (1, ?, 'TEST')", [BOOK_CODE]);
@@ -168,6 +168,17 @@ async function main() {
   check('    no log row left as pending', Number(row.pending) === 0, `pending: ${row.pending}`);
   row = await one("SELECT COUNT(*) AS n FROM scan_logs WHERE device_id LIKE ? AND scan_type = 'book' AND scanned_code = ?", [RUN + '-%', BOOK_CODE]);
   check('    book scans stored the Book ID in scanned_code', row.n > 0, `rows: ${row.n}`);
+
+  // 16. "Last 5 scans" comes from the database (survives a page reload)
+  r = await api('GET', `/api/scans/recent?device_id=${RUN}-A&limit=5`);
+  check('16. Recent scans of device A: 2 rows, newest first (issue, then card)',
+    r.status === 200 && r.body.length === 2 && r.body[0].action === 'issue' && r.body[1].action === 'member_ready', JSON.stringify(r.body));
+  r = await api('GET', `/api/scans/recent?device_id=${RUN}-A&limit=1`);
+  check('    limit=1 -> only the newest scan', r.status === 200 && r.body.length === 1 && r.body[0].scanned_code === BOOK_CODE, JSON.stringify(r.body));
+  r = await api('GET', '/api/scans/recent');
+  check('    missing device_id -> 400', r.status === 400, JSON.stringify(r.body));
+  r = await api('GET', `/api/scans/recent?device_id=${RUN}-A&limit=500`);
+  check('    limit above 50 -> 400', r.status === 400, JSON.stringify(r.body));
 }
 
 main()

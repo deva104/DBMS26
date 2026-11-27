@@ -62,7 +62,7 @@ CREATE TABLE book_copies (
 -- ---------------------------------------------------------------------
 CREATE TABLE members (
   member_id   INT AUTO_INCREMENT PRIMARY KEY,
-  prn         VARCHAR(20)  NOT NULL UNIQUE,   -- college registration / employee number
+  prn         VARCHAR(20)  NOT NULL UNIQUE,   -- student PRN (202401070086) or faculty employee id (FAC-EN-117)
   name        VARCHAR(100) NOT NULL,
   email       VARCHAR(100) NOT NULL UNIQUE,
   phone       VARCHAR(10),
@@ -72,6 +72,10 @@ CREATE TABLE members (
   max_books   TINYINT NOT NULL DEFAULT 3,     -- student 3, faculty 5
   status      ENUM('active', 'blocked') NOT NULL DEFAULT 'active',
   joined_on   DATE NOT NULL DEFAULT (CURRENT_DATE),
+  -- Student PRN = 4-digit admission year + '01070' + roll number 001-199,
+  -- e.g. 202401070086. Only checked for students (faculty use employee ids).
+  CONSTRAINT chk_members_prn   CHECK (member_type <> 'student'
+                                      OR REGEXP_LIKE(prn, '^20[0-9]{2}01070(00[1-9]|0[1-9][0-9]|1[0-9][0-9])$')),
   CONSTRAINT chk_members_dept  CHECK (department IN ('ENTC', 'CS', 'IT', 'Mech', 'Civil')),
   CONSTRAINT chk_members_max   CHECK (max_books BETWEEN 1 AND 10),
   CONSTRAINT chk_members_email CHECK (email LIKE '%_@_%._%'),
